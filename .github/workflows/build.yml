@@ -10,6 +10,6 @@ jobs:
         with: { python-version: '3.12' }
       - run: python tests/test_helper.py
       - run: pip install pywin32 pyinstaller
-      - run: pyinstaller --onefile --noconsole --name "PVDB Print Helper" pvdb_print_helper.py
+      - run: pyinstaller --onefile --noconsole --hidden-import win32ui --hidden-import win32con --hidden-import gdi_print_win --hidden-import bon_opmaak --name "PVDB Print Helper" pvdb_print_helper.py
       - uses: actions/upload-artifact@v4
         with: { name: PVDB-Print-Helper, path: "dist/PVDB Print Helper.exe" }

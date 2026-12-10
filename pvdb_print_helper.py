@@ -31,7 +31,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSIE = '2.0'
+VERSIE = '2.1'
 POORT = 51888
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -56,7 +56,7 @@ def config_pad() -> str:
 
 
 def lees_config() -> dict:
-    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN)}
+    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN), 'soorten': {}}
     pad = config_pad()
     oud = os.path.join(_basismap(), 'TeelixPrintHelper', 'instellingen.json')
     bron = pad if os.path.isfile(pad) else (oud if os.path.isfile(oud) else None)
@@ -67,6 +67,8 @@ def lees_config() -> dict:
             cfg['token'] = str(data.get('token', ''))
             if isinstance(data.get('herkomsten'), list):
                 cfg['herkomsten'] = [str(h).strip().rstrip('/') for h in data['herkomsten'] if str(h).strip()]
+            if isinstance(data.get('soorten'), dict):
+                cfg['soorten'] = {str(k): v for k, v in data['soorten'].items() if v in ('bon', 'gewoon')}
         except (OSError, ValueError):
             pass
     return cfg
@@ -74,7 +76,7 @@ def lees_config() -> dict:
 
 def schrijf_config(cfg: dict) -> None:
     with open(config_pad(), 'w', encoding='utf-8') as f:
-        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', [])}, f, indent=2)
+        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', []), 'soorten': cfg.get('soorten', {})}, f, indent=2)
 
 
 def printerlijst() -> dict:
@@ -91,6 +93,47 @@ def stuur_naar_bonprinter(printernaam: str, data: bytes) -> None:
     """Los gezet zodat de tests dit kunnen vervangen; op Windows gaat het via win32print RAW."""
     from raw_print_win import print_raw
     print_raw(printernaam, data)
+
+
+def stuur_naar_gewone_printer(printernaam: str, printregels: list, breedte: int) -> None:
+    """Gewone printer (inkjet/laser): bon als tekst via de Windows-driver."""
+    from gdi_print_win import print_gdi
+    print_gdi(printernaam, printregels, breedte)
+
+
+def is_bonprinter(printernaam: str) -> bool:
+    if sys.platform != 'win32':
+        return True
+    try:
+        from gdi_print_win import is_bonprinter as _is
+        return _is(printernaam)
+    except Exception:
+        return True
+
+
+def soort_van(printernaam: str) -> str:
+    """Ingestelde soort voor deze printer, anders automatisch herkend."""
+    gekozen = lees_config()['soorten'].get(printernaam)
+    if gekozen in ('bon', 'gewoon'):
+        return gekozen
+    return 'bon' if is_bonprinter(printernaam) else 'gewoon'
+
+
+def druk_bon(printernaam: str, regels: list, breedte: int = 48, snijden: bool = True, lade: bool = False, modus: str = 'auto') -> str:
+    """
+    modus 'bon' = bonnenprinter (ESC/POS RAW), 'gewoon' = gewone printer (tekst via driver).
+    'auto' = wat op deze pc bij die printer is ingesteld, anders zelf herkennen aan de drivernaam.
+    Geeft 'bon' of 'gewoon' terug.
+    """
+    if modus not in ('bon', 'gewoon'):
+        modus = soort_van(printernaam)
+    if modus == 'bon':
+        from escpos import bon_naar_escpos
+        stuur_naar_bonprinter(printernaam, bon_naar_escpos(regels, breedte=breedte, snijden=snijden, lade=lade))
+    else:
+        from bon_opmaak import bon_naar_printregels
+        stuur_naar_gewone_printer(printernaam, bon_naar_printregels(regels, breedte), breedte)
+    return modus
 
 
 def testbon_regels() -> list:
@@ -201,10 +244,17 @@ class Handler(BaseHTTPRequestHandler):
                 self._pagina(melding='Opgeslagen.')
             else:
                 printer = velden.get('printer', [''])[0].strip()
+                keuze = velden.get('soort', ['auto'])[0]
+                cfg = lees_config()
+                if keuze in ('bon', 'gewoon'):
+                    cfg['soorten'][printer] = keuze
+                else:
+                    cfg['soorten'].pop(printer, None)
+                schrijf_config(cfg)
                 try:
-                    from escpos import bon_naar_escpos
-                    stuur_naar_bonprinter(printer, bon_naar_escpos(testbon_regels()))
-                    self._pagina(melding=f'Testbon gestuurd naar {printer}.')
+                    soort = druk_bon(printer, testbon_regels())
+                    uitleg = 'als bonnenprinter' if soort == 'bon' else 'als gewone printer (A4)'
+                    self._pagina(melding=f'Testbon gestuurd naar {printer} ({uitleg}).')
                 except Exception as e:
                     self._pagina(melding=f'Testbon mislukt: {e}', fout=True)
             return
@@ -233,13 +283,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {'fout': 'Geen bonregels meegekregen.'}, origin_ok)
                 return
             try:
-                from escpos import bon_naar_escpos
-                data = bon_naar_escpos(
-                    regels,
-                    breedte=max(24, min(int(gegevens.get('breedte', 48) or 48), 64)),
-                    snijden=bool(gegevens.get('snijden', True)),
-                    lade=bool(gegevens.get('lade', False)),
-                )
+                breedte = max(24, min(int(gegevens.get('breedte', 48) or 48), 64))
+                from bon_opmaak import bon_naar_printregels
+                bon_naar_printregels(regels, breedte)  # controleren
             except (ValueError, TypeError) as e:
                 self._json(400, {'fout': f'Ongeldige bon: {e}'}, origin_ok)
                 return
@@ -247,11 +293,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(501, {'fout': 'Rechtstreeks afdrukken kan alleen op Windows.'}, origin_ok)
                 return
             try:
-                stuur_naar_bonprinter(printernaam, data)
+                soort = druk_bon(printernaam, regels, breedte,
+                                 snijden=bool(gegevens.get('snijden', True)),
+                                 lade=bool(gegevens.get('lade', False)),
+                                 modus=str(gegevens.get('modus', 'auto')))
             except Exception as e:
                 self._json(502, {'fout': str(e)}, origin_ok)
                 return
-            self._json(200, {'ok': True, 'bytes': len(data)}, origin_ok)
+            self._json(200, {'ok': True, 'soort': soort}, origin_ok)
             return
 
         # /print-pdf (Teelix): ongewijzigd gedrag
@@ -284,6 +333,8 @@ class Handler(BaseHTTPRequestHandler):
             for p in printers.get('printers', [])
         )
         e = htmlmod.escape
+        namen = {'bon': 'bonnenprinter', 'gewoon': 'gewone printer'}
+        soorten_tekst = ', '.join(f'{k} = {namen[v]}' for k, v in cfg['soorten'].items())
         pagina = f"""<!doctype html><html lang="nl"><head><meta charset="utf-8">
 <title>PVDB Print Helper</title>
 <style>body{{font-family:Segoe UI,sans-serif;max-width:36rem;margin:2.5rem auto;padding:0 1rem;color:#222}}
@@ -301,9 +352,16 @@ fieldset{{border:1px solid #ddd;border-radius:8px;margin:1rem 0;padding:.5rem 1r
 <textarea name="herkomsten" rows="4">{e(chr(10).join(cfg['herkomsten']))}</textarea>
 <button type="submit">Opslaan</button></fieldset></form>
 <form method="post" action="/testbon"><fieldset><legend>Testbon</legend>
-<label>Bonnenprinter</label>
+<label>Printer (bonnenprinter of gewone A4-printer)</label>
 <select name="printer">{opties or '<option value="">(geen printers gevonden)</option>'}</select>
-<button type="submit">Testbon printen</button>
+<label style="display:block;margin-top:.8rem">Soort printer</label>
+<select name="soort">
+<option value="auto">Automatisch herkennen</option>
+<option value="bon">Bonnenprinter (80/58 mm, ESC/POS)</option>
+<option value="gewoon">Gewone printer (A4, inkjet/laser)</option>
+</select>
+<p><small>Wordt per printer onthouden. Ingesteld: {e(soorten_tekst) or 'nog niets'}</small></p>
+<button type="submit">Opslaan en testbon printen</button>
 <p><small>{e(printers.get('fout') or '')}</small></p></fieldset></form>
 </body></html>"""
         body = pagina.encode('utf-8')

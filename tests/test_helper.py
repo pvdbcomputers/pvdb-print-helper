@@ -49,6 +49,9 @@ ok(wide.count(b'y' * 24 + b'\n') == 1, 'double width wraps at 24')
 # ---- HTTP-server ----
 gestuurd = []
 ph.stuur_naar_bonprinter = lambda printer, d: gestuurd.append((printer, d))
+gewoon = []
+ph.stuur_naar_gewone_printer = lambda printer, regels, breedte: gewoon.append((printer, regels, breedte))
+ph.is_bonprinter = lambda naam: 'TM-' in naam
 ph.printerlijst = lambda: {'printers': ['EPSON TM-T20III Receipt', 'HP LaserJet'], 'standaard': 'HP LaserJet', 'fout': None}
 cfg = ph.lees_config()
 cfg['token'] = 'geheim123'
@@ -71,7 +74,7 @@ def req(pad, methode='GET', body=None, headers=None):
 
 
 st, h, b = req('/status', headers={'Origin': 'https://kaatjejanszundert.nl'})
-ok(st == 200 and json.loads(b)['versie'] == '2.0' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
+ok(st == 200 and json.loads(b)['versie'] == '2.1' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
 st, h, b = req('/status', headers={'Origin': 'https://evil.example'})
 ok('Access-Control-Allow-Origin' not in h, 'no CORS for unknown site')
 st, h, b = req('/printers', methode='OPTIONS', headers={'Origin': 'https://kaatjejanszundert.nl', 'Access-Control-Request-Private-Network': 'true'})
@@ -95,11 +98,26 @@ ok(st == 400, 'print-bon refuses empty receipt')
 st, h, b = req('/instellen', 'POST', b'token=gekaapt', {'Origin': 'https://evil.example', 'Content-Type': 'application/x-www-form-urlencoded'})
 ok(st == 403 and ph.lees_config()['token'] == 'geheim123', 'remote site cannot change token (CSRF)')
 st, h, b = req('/instellen', 'POST', b'token=&herkomsten=https%3A%2F%2Fkaatjejanszundert.nl%0Ahttp%3A%2F%2Fonveilig.nl', {'Content-Type': 'application/x-www-form-urlencoded'})
-ok(st == 200 and ph.lees_config() == {'token': 'geheim123', 'herkomsten': ['https://kaatjejanszundert.nl']}, 'local form saves sites (https only), empty token keeps old')
+ok(st == 200 and ph.lees_config() == {'token': 'geheim123', 'herkomsten': ['https://kaatjejanszundert.nl'], 'soorten': {}}, 'local form saves sites (https only), empty token keeps old')
 st, h, b = req('/testbon', 'POST', b'printer=EPSON+TM-T20III+Receipt', {'Content-Type': 'application/x-www-form-urlencoded'})
 ok(st == 200 and b'Testbon gestuurd' in b and b'PVDB Print Helper' in gestuurd[-1][1], 'test receipt from local page')
 st, h, b = req('/')
 ok(st == 200 and b'EPSON TM-T20III Receipt' in b, 'local page lists printers')
+st, h, b = req('/testbon', 'POST', b'printer=Brother+MFC-J5340DW+Printer', {'Content-Type': 'application/x-www-form-urlencoded'})
+ok(st == 200 and b'gewone printer' in b and gewoon and gewoon[-1][0] == 'Brother MFC-J5340DW Printer', 'test receipt on normal A4 printer goes via driver')
+st, h, b = req('/print-bon', 'POST', json.dumps({'printer': 'Brother MFC-J5340DW Printer', 'regels': [{'t': 'BESTELLING #7', 's': 'wh'}, {'l': '1x Brie', 'r': '€ 6,25'}]}).encode(), {'X-Print-Token': 'geheim123', 'Content-Type': 'application/json', 'Origin': 'https://kaatjejanszundert.nl'})
+ok(st == 200 and json.loads(b)['soort'] == 'gewoon' and gewoon[-1][1][0]['tekst'] == 'BESTELLING #7', 'print-bon on A4 printer uses normal print')
+st, h, b = req('/testbon', 'POST', b'printer=Brother+MFC-J5340DW+Printer&soort=bon', {'Content-Type': 'application/x-www-form-urlencoded'})
+ok(st == 200 and b'als bonnenprinter' in b and ph.lees_config()['soorten'] == {'Brother MFC-J5340DW Printer': 'bon'}, 'chosen printer type is saved and used')
+st, h, b = req('/')
+ok(b'Brother MFC-J5340DW Printer = bonnenprinter' in b, 'page shows saved printer type')
+st, h, b = req('/testbon', 'POST', b'printer=Brother+MFC-J5340DW+Printer&soort=auto', {'Content-Type': 'application/x-www-form-urlencoded'})
+ok(b'gewone printer' in b and ph.lees_config()['soorten'] == {}, 'auto removes saved choice')
+
+import bon_opmaak
+pr = bon_opmaak.bon_naar_printregels([{'l': '2x Broodje gezond', 'r': '€ 11,00'}, {'hr': True}, {'t': 'z' * 30, 's': 'wh'}, {'feed': 2}])
+ok(pr[0]['tekst'] == '2x Broodje gezond' + ' ' * 24 + '€ 11,00' and len(pr[0]['tekst']) == 48, 'printregels two columns 48 wide')
+ok(pr[1]['tekst'] == '-' * 48 and pr[2]['tekst'] == 'z' * 24 and pr[3]['tekst'] == 'z' * 6 and pr[4] == {'feed': 2}, 'printregels hr, wide wrap, feed')
 
 server.shutdown()
 print('\n' + ('ALLES GOED' if not fouten else f'{fouten} MISLUKT'))
