@@ -1,0 +1,106 @@
+"""Tests voor de PVDB Print Helper die zonder Windows en zonder printer draaien: python tests/test_helper.py"""
+import json
+import os
+import sys
+import tempfile
+import threading
+import urllib.request
+import urllib.error
+
+HIER = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HIER))
+os.environ['HOME'] = tempfile.mkdtemp()  # eigen, lege configmap
+
+import escpos  # noqa: E402
+import pvdb_print_helper as ph  # noqa: E402
+
+fouten = 0
+
+
+def ok(c, m):
+    global fouten
+    print(('PASS ' if c else 'FAIL ') + m)
+    if not c:
+        fouten += 1
+
+
+# ---- ESC/POS ----
+data = escpos.bon_naar_escpos([
+    {'t': 'Kaatje Jans', 'a': 'c', 'b': True},
+    {'t': 'OPHALEN 12:00', 'a': 'c', 's': 'wh'},
+    {'hr': True},
+    {'l': '2x Broodje gezond', 'r': '€ 11,00', 'b': True},
+    {'t': 'Wit, zonder tomaat, extra bacon', 'ind': 3},
+    {'t': 'x' * 100},
+])
+ok(data.startswith(b'\x1b@\x1bt\x13'), 'reset + PC858 code page')
+ok(b'\x1da\x01' not in data and b'\x1ba\x01' in data, 'center alignment')
+ok(b'\x1d!\x11OPHALEN 12:00\n' in data, 'double width+height for pickup time')
+ok(b'-' * 48 + b'\n' in data, 'separator 48 wide')
+ok(b'\xd5' in data, 'euro sign encoded in PC858 (0xD5)')
+ok(b'2x Broodje gezond' + b' ' * (48 - 17 - 7) + b'\xd5 11,00\n' in data, 'two-column line right-aligns price')
+ok(b'   Wit, zonder tomaat, extra bacon\n' in data, 'indent')
+ok(data.count(b'x' * 48 + b'\n') == 2, 'long text wraps at 48')
+ok(data.endswith(b'\x1dV\x42\x00'), 'ends with partial cut')
+ok(not escpos.bon_naar_escpos([{'t': 'a'}], snijden=False).endswith(b'\x1dV\x42\x00'), 'no cut when disabled')
+wide = escpos.bon_naar_escpos([{'t': 'y' * 30, 's': 'w'}])
+ok(wide.count(b'y' * 24 + b'\n') == 1, 'double width wraps at 24')
+
+# ---- HTTP-server ----
+gestuurd = []
+ph.stuur_naar_bonprinter = lambda printer, d: gestuurd.append((printer, d))
+ph.printerlijst = lambda: {'printers': ['EPSON TM-T20III Receipt', 'HP LaserJet'], 'standaard': 'HP LaserJet', 'fout': None}
+cfg = ph.lees_config()
+cfg['token'] = 'geheim123'
+cfg['herkomsten'] = ['https://kaatjejanszundert.nl', 'https://teelix.nl']
+ph.schrijf_config(cfg)
+
+server = ph.ThreadingHTTPServer(('127.0.0.1', 0), ph.Handler)
+server.test_modus = True
+threading.Thread(target=server.serve_forever, daemon=True).start()
+basis = f'http://127.0.0.1:{server.server_address[1]}'
+
+
+def req(pad, methode='GET', body=None, headers=None):
+    r = urllib.request.Request(basis + pad, method=methode, data=body, headers=headers or {})
+    try:
+        with urllib.request.urlopen(r) as resp:
+            return resp.status, dict(resp.headers), resp.read()
+    except urllib.error.HTTPError as e:
+        return e.code, dict(e.headers), e.read()
+
+
+st, h, b = req('/status', headers={'Origin': 'https://kaatjejanszundert.nl'})
+ok(st == 200 and json.loads(b)['versie'] == '2.0' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
+st, h, b = req('/status', headers={'Origin': 'https://evil.example'})
+ok('Access-Control-Allow-Origin' not in h, 'no CORS for unknown site')
+st, h, b = req('/printers', methode='OPTIONS', headers={'Origin': 'https://kaatjejanszundert.nl', 'Access-Control-Request-Private-Network': 'true'})
+ok(st == 204 and h.get('Access-Control-Allow-Private-Network') == 'true' and 'X-Print-Token' in h.get('Access-Control-Allow-Headers', ''), 'preflight with private network access')
+st, h, b = req('/printers', headers={'X-Print-Token': 'fout'})
+ok(st == 403, 'printers need token')
+st, h, b = req('/printers', headers={'X-Print-Token': 'geheim123'})
+ok(st == 200 and 'EPSON TM-T20III Receipt' in json.loads(b)['printers'], 'printer list with token')
+st, h, b = req('/printers', headers={'X-Teelix-Token': 'geheim123'})
+ok(st == 200, 'old Teelix header still works')
+
+bon = json.dumps({'printer': 'EPSON TM-T20III Receipt', 'regels': [{'t': 'BESTELLING #12', 's': 'wh'}]}).encode()
+st, h, b = req('/print-bon', 'POST', bon, {'X-Print-Token': 'geheim123', 'Content-Type': 'application/json', 'Origin': 'https://kaatjejanszundert.nl'})
+ok(st == 200 and gestuurd and gestuurd[-1][0] == 'EPSON TM-T20III Receipt' and b'BESTELLING #12' in gestuurd[-1][1], 'print-bon sends ESC/POS to chosen printer')
+st, h, b = req('/print-bon', 'POST', bon, {'X-Print-Token': 'nee'})
+ok(st == 403, 'print-bon refuses wrong token')
+st, h, b = req('/print-bon', 'POST', json.dumps({'printer': 'x', 'regels': []}).encode(), {'X-Print-Token': 'geheim123'})
+ok(st == 400, 'print-bon refuses empty receipt')
+
+# Instellen alleen lokaal: een andere website mag de sleutel niet veranderen.
+st, h, b = req('/instellen', 'POST', b'token=gekaapt', {'Origin': 'https://evil.example', 'Content-Type': 'application/x-www-form-urlencoded'})
+ok(st == 403 and ph.lees_config()['token'] == 'geheim123', 'remote site cannot change token (CSRF)')
+st, h, b = req('/instellen', 'POST', b'token=&herkomsten=https%3A%2F%2Fkaatjejanszundert.nl%0Ahttp%3A%2F%2Fonveilig.nl', {'Content-Type': 'application/x-www-form-urlencoded'})
+ok(st == 200 and ph.lees_config() == {'token': 'geheim123', 'herkomsten': ['https://kaatjejanszundert.nl']}, 'local form saves sites (https only), empty token keeps old')
+st, h, b = req('/testbon', 'POST', b'printer=EPSON+TM-T20III+Receipt', {'Content-Type': 'application/x-www-form-urlencoded'})
+ok(st == 200 and b'Testbon gestuurd' in b and b'PVDB Print Helper' in gestuurd[-1][1], 'test receipt from local page')
+st, h, b = req('/')
+ok(st == 200 and b'EPSON TM-T20III Receipt' in b, 'local page lists printers')
+
+server.shutdown()
+print('\n' + ('ALLES GOED' if not fouten else f'{fouten} MISLUKT'))
+sys.exit(1 if fouten else 0)

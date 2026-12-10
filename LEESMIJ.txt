@@ -1,0 +1,47 @@
+PVDB Print Helper - versie 2.0  (opvolger van de Teelix Print Helper 1.4)
+=========================================================================
+
+Wat is er nieuw
+---------------
+- Direct printen op een BONNENPRINTER (adres /print-bon): de bon gaat als ESC/POS-opdrachten
+  rechtstreeks naar de printer. Geen printvenster, geen PDF, grote ophaaltijd, automatisch afsnijden.
+  Werkt met Epson TM-T20/TM-T88, Star (ESC/POS-modus) en de meeste 80 mm/58 mm-bonnenprinters.
+- Toegestane websites staan nu in de instellingen (niet meer vast in de code). Teelix staat er standaard in;
+  voor de bestelmodule van Kaatje Jans voeg je https://kaatjejanszundert.nl toe.
+- Veiliger: een andere website kan de sleutel niet meer veranderen via het instelpagina'tje.
+- Testbon-knop op het instelpagina'tje.
+- Teelix blijft gewoon werken: /printers en /print-pdf zijn ongewijzigd, de header X-Teelix-Token werkt nog,
+  en de sleutel uit de oude Teelix Print Helper wordt automatisch overgenomen.
+
+Bouwen (op een Windows-pc met Python 3)
+---------------------------------------
+Dubbelklik build.bat, of:
+    pip install pywin32 pyinstaller
+    pyinstaller --onefile --noconsole --name "PVDB Print Helper" pvdb_print_helper.py
+Het programma staat daarna in de map dist.
+
+Installeren op de keuken-pc
+---------------------------
+1. Sluit de bonnenprinter aan en installeer de Windows-driver (Epson: "EPSON TM-T20III Receipt").
+2. Stop een eventueel draaiende "Teelix Print Helper.exe" (Taakbeheer). Beide gebruiken poort 51888.
+3. Zet "PVDB Print Helper.exe" in de map Opstarten (Win+R, shell:startup) en start hem.
+4. Open http://127.0.0.1:51888 op die pc:
+   - Sleutel: staat op het keukenscherm van de bestelmodule (Broodjes > Keukenscherm > Printer).
+   - Toegestane websites: https://kaatjejanszundert.nl erbij zetten. Opslaan.
+   - Kies de bonnenprinter en klik op "Testbon printen".
+5. Op het keukenscherm: Printer > "Printen via: PVDB Print Helper", klik Ververs, kies de bonnenprinter.
+   Vink "Automatisch printen" aan.
+
+Testen zonder Windows
+---------------------
+    python3 tests/test_helper.py
+Test de bonopmaak (ESC/POS) en de webserver (sleutel, toegestane websites, instellen). Het echte
+afdrukken via win32print (raw_print_win.py) kan alleen op Windows met een printer worden getest.
+
+Bestanden
+---------
+pvdb_print_helper.py  de webserver (start dit)
+escpos.py             bon -> ESC/POS-opdrachten
+raw_print_win.py      ESC/POS rechtstreeks naar een Windows-printer (RAW)
+printers_win.py       printerlijst van Windows
+direct_print_win.py   HTML -> PDF -> printer (Teelix, A4-printers)
