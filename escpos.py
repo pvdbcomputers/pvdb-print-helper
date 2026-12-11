@@ -12,6 +12,7 @@ Een regel is een dict:
 Of een twee-koloms regel: {"l": "links", "r": "rechts", "b": ..., "s": ...}
 Of een scheidingslijn: {"hr": true}  (of {"hr": "="})
 Of extra witruimte: {"feed": 2}
+Of een logo: {"img": "<base64 PNG>", "w": 0.7, "a": "c"}  (w = deel van de papierbreedte)
 
 Dit bestand gebruikt alleen standaard-Python en is dus ook zonder Windows en zonder printer te testen.
 """
@@ -49,6 +50,17 @@ def bon_naar_escpos(regels: list, breedte: int = 48, snijden: bool = True, lade:
             continue
         if r.get('feed'):
             uit += ESC + b'd' + bytes([max(0, min(int(r['feed']), 10))])
+            continue
+        if r.get('img'):
+            try:
+                import beeld
+                dots = 576 if breedte >= 48 else 384
+                fractie = max(0.2, min(float(r.get('w', 0.7) or 0.7), 1.0))
+                uit += ESC + b'a' + bytes([UITLIJNING.get(r.get('a', 'c'), 1)])
+                uit += beeld.naar_escpos(beeld.laad(str(r['img'])), int(dots * fractie))
+                uit += b'\n'
+            except Exception:
+                pass   # logo kapot of Pillow ontbreekt: bon gewoon zonder logo
             continue
         if r.get('hr'):
             teken = r['hr'] if isinstance(r['hr'], str) and len(r['hr']) == 1 else '-'

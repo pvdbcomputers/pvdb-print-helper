@@ -74,7 +74,7 @@ def req(pad, methode='GET', body=None, headers=None):
 
 
 st, h, b = req('/status', headers={'Origin': 'https://kaatjejanszundert.nl'})
-ok(st == 200 and json.loads(b)['versie'] == '2.1' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
+ok(st == 200 and json.loads(b)['versie'] == '2.2' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
 st, h, b = req('/status', headers={'Origin': 'https://evil.example'})
 ok('Access-Control-Allow-Origin' not in h, 'no CORS for unknown site')
 st, h, b = req('/printers', methode='OPTIONS', headers={'Origin': 'https://kaatjejanszundert.nl', 'Access-Control-Request-Private-Network': 'true'})
@@ -118,6 +118,17 @@ import bon_opmaak
 pr = bon_opmaak.bon_naar_printregels([{'l': '2x Broodje gezond', 'r': '€ 11,00'}, {'hr': True}, {'t': 'z' * 30, 's': 'wh'}, {'feed': 2}])
 ok(pr[0]['tekst'] == '2x Broodje gezond' + ' ' * 24 + '€ 11,00' and len(pr[0]['tekst']) == 48, 'printregels two columns 48 wide')
 ok(pr[1]['tekst'] == '-' * 48 and pr[2]['tekst'] == 'z' * 24 and pr[3]['tekst'] == 'z' * 6 and pr[4] == {'feed': 2}, 'printregels hr, wide wrap, feed')
+
+import base64, io
+from PIL import Image
+buf = io.BytesIO(); im = Image.new('RGBA', (100, 20), (0, 0, 0, 0)); im.paste((0, 0, 0, 255), (0, 0, 50, 20)); im.save(buf, 'PNG')
+logo = base64.b64encode(buf.getvalue()).decode()
+d = escpos.bon_naar_escpos([{'img': logo, 'w': 0.5}])
+i = d.find(b'\x1dv0\x00')
+ok(i > 0 and d[i+4:i+6] == bytes([36, 0]), 'logo becomes GS v 0 raster, 288 dots wide')
+ok(d[i+8] == 0xFF and d[i+8+35] == 0x00, 'logo: black left half, transparent right half is white')
+ok(escpos.bon_naar_escpos([{'img': 'kapot!!'}, {'t': 'na'}]).find(b'na\n') > 0, 'broken logo is skipped, receipt still prints')
+ok(bon_opmaak.bon_naar_printregels([{'img': logo}])[0]['img'] == logo, 'logo passed to normal printer')
 
 server.shutdown()
 print('\n' + ('ALLES GOED' if not fouten else f'{fouten} MISLUKT'))

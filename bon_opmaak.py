@@ -25,6 +25,9 @@ def bon_naar_printregels(regels: list, breedte: int = 48) -> list:
         if r.get('feed'):
             uit.append({'feed': max(0, min(int(r['feed']), 10))})
             continue
+        if r.get('img'):
+            uit.append({'img': str(r['img']), 'w': r.get('w', 0.7), 'a': r.get('a', 'c')})
+            continue
         if r.get('hr'):
             teken = r['hr'] if isinstance(r['hr'], str) and len(r['hr']) == 1 else '-'
             uit.append({'tekst': teken * breedte, 'a': 'l', 'b': False, 's': 'n', 'inv': False})

@@ -80,6 +80,23 @@ def print_gdi(printernaam: str, printregels: list, breedte: int = 48, documentna
         dc.SetBkMode(win32con.TRANSPARENT)
         y = boven
         for r in printregels:
+            if 'img' in r:
+                try:
+                    import beeld
+                    from PIL import ImageWin
+                    fractie = max(0.2, min(float(r.get('w', 0.7) or 0.7), 1.0))
+                    img = beeld.geschaald(beeld.laad(r['img']), int(kolom * fractie))
+                    if y + img.height > pagina_h - boven:
+                        dc.EndPage()
+                        dc.StartPage()
+                        dc.SetBkMode(win32con.TRANSPARENT)
+                        y = boven
+                    x = marge + max(0, (kolom - img.width) // 2) if r.get('a', 'c') == 'c' else marge
+                    ImageWin.Dib(img.convert('RGB')).draw(dc.GetHandleOutput(), (x, y, x + img.width, y + img.height))
+                    y += img.height + regel_h // 2
+                except Exception:
+                    pass   # bon gewoon zonder logo
+                continue
             if 'feed' in r:
                 y += regel_h * int(r['feed'])
                 continue
