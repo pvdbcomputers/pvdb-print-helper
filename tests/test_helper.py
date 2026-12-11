@@ -74,7 +74,7 @@ def req(pad, methode='GET', body=None, headers=None):
 
 
 st, h, b = req('/status', headers={'Origin': 'https://kaatjejanszundert.nl'})
-ok(st == 200 and json.loads(b)['versie'] == '2.2' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
+ok(st == 200 and json.loads(b)['versie'] == '2.3' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
 st, h, b = req('/status', headers={'Origin': 'https://evil.example'})
 ok('Access-Control-Allow-Origin' not in h, 'no CORS for unknown site')
 st, h, b = req('/printers', methode='OPTIONS', headers={'Origin': 'https://kaatjejanszundert.nl', 'Access-Control-Request-Private-Network': 'true'})
@@ -127,6 +127,10 @@ d = escpos.bon_naar_escpos([{'img': logo, 'w': 0.5}])
 i = d.find(b'\x1dv0\x00')
 ok(i > 0 and d[i+4:i+6] == bytes([36, 0]), 'logo becomes GS v 0 raster, 288 dots wide')
 ok(d[i+8] == 0xFF and d[i+8+35] == 0x00, 'logo: black left half, transparent right half is white')
+buf = io.BytesIO(); im = Image.new('RGBA', (100, 20), (255, 255, 255, 0)); im.paste((255, 255, 255, 255), (0, 0, 50, 20)); im.save(buf, 'PNG')
+d = escpos.bon_naar_escpos([{'img': base64.b64encode(buf.getvalue()).decode(), 'w': 0.5}])
+i = d.find(b'\x1dv0\x00')
+ok(d[i+8] == 0xFF and d[i+8+35] == 0x00, 'white logo on transparent prints black')
 ok(escpos.bon_naar_escpos([{'img': 'kapot!!'}, {'t': 'na'}]).find(b'na\n') > 0, 'broken logo is skipped, receipt still prints')
 ok(bon_opmaak.bon_naar_printregels([{'img': logo}])[0]['img'] == logo, 'logo passed to normal printer')
 

@@ -22,8 +22,12 @@ def laad(b64: str):
     img.load()
     if img.width > 3000 or img.height > 3000:
         img.thumbnail((3000, 3000))
-    # Transparantie wordt wit.
     img = img.convert('RGBA')
+    alfa = img.getchannel('A')
+    lo, hi = alfa.getextrema()
+    if lo < 128 <= hi:
+        # Logo met transparantie (vaak wit, voor een donkere header): alles wat niet doorzichtig is, wordt zwart.
+        return alfa.point(lambda a: 0 if a >= 128 else 255)
     wit = Image.new('RGBA', img.size, (255, 255, 255, 255))
     wit.alpha_composite(img)
     return wit.convert('L')
