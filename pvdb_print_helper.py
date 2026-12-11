@@ -31,7 +31,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSIE = '2.4'
+VERSIE = '2.5'
 POORT = 51888
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -56,7 +56,7 @@ def config_pad() -> str:
 
 
 def lees_config() -> dict:
-    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN), 'soorten': {}}
+    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN), 'soorten': {}, 'autostart': True}
     pad = config_pad()
     oud = os.path.join(_basismap(), 'TeelixPrintHelper', 'instellingen.json')
     bron = pad if os.path.isfile(pad) else (oud if os.path.isfile(oud) else None)
@@ -67,6 +67,8 @@ def lees_config() -> dict:
             cfg['token'] = str(data.get('token', ''))
             if isinstance(data.get('herkomsten'), list):
                 cfg['herkomsten'] = [str(h).strip().rstrip('/') for h in data['herkomsten'] if str(h).strip()]
+            if 'autostart' in data:
+                cfg['autostart'] = bool(data['autostart'])
             if isinstance(data.get('soorten'), dict):
                 cfg['soorten'] = {str(k): v for k, v in data['soorten'].items() if v in ('bon', 'gewoon')}
         except (OSError, ValueError):
@@ -76,7 +78,7 @@ def lees_config() -> dict:
 
 def schrijf_config(cfg: dict) -> None:
     with open(config_pad(), 'w', encoding='utf-8') as f:
-        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', []), 'soorten': cfg.get('soorten', {})}, f, indent=2)
+        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', []), 'soorten': cfg.get('soorten', {}), 'autostart': bool(cfg.get('autostart', True))}, f, indent=2)
 
 
 def printerlijst() -> dict:
@@ -227,6 +229,22 @@ class Handler(BaseHTTPRequestHandler):
             self._json(413, {'fout': 'Te groot om af te drukken.'}, origin_ok)
             return
 
+        if pad == '/autostart':
+            if not self._lokaal_formulier():
+                self._json(403, {'fout': 'Instellen kan alleen op deze computer zelf.'}, False)
+                return
+            aan = parse_qs(ruw.decode('utf-8')).get('aan', [''])[0] == '1'
+            cfg = lees_config()
+            cfg['autostart'] = aan
+            schrijf_config(cfg)
+            try:
+                import autostart
+                autostart.zet(aan)
+                self._pagina(melding='Start nu automatisch met Windows.' if aan else 'Start niet meer automatisch met Windows.')
+            except Exception as e:
+                self._pagina(melding=f'Instellen mislukt: {e}', fout=True)
+            return
+
         if pad in ('/instellen', '/testbon'):
             if not self._lokaal_formulier():
                 self._json(403, {'fout': 'Instellen kan alleen op deze computer zelf.'}, False)
@@ -334,6 +352,11 @@ class Handler(BaseHTTPRequestHandler):
         )
         e = htmlmod.escape
         namen = {'bon': 'bonnenprinter', 'gewoon': 'gewone printer'}
+        try:
+            import autostart
+            autostart_mogelijk, autostart_aan = autostart.mogelijk(), autostart.staat_aan()
+        except Exception:
+            autostart_mogelijk, autostart_aan = False, False
         soorten_tekst = ', '.join(f'{k} = {namen[v]}' for k, v in cfg['soorten'].items())
         pagina = f"""<!doctype html><html lang="nl"><head><meta charset="utf-8">
 <title>PVDB Print Helper</title>
@@ -350,6 +373,10 @@ fieldset{{border:1px solid #ddd;border-radius:8px;margin:1rem 0;padding:.5rem 1r
 <input type="text" name="token" autocomplete="off" placeholder="Plak hier de sleutel (leeg = niet wijzigen)">
 <label style="display:block;margin-top:.8rem">Toegestane websites (één per regel, beginnend met https://)</label>
 <textarea name="herkomsten" rows="4">{e(chr(10).join(cfg['herkomsten']))}</textarea>
+<button type="submit">Opslaan</button></fieldset></form>
+<form method="post" action="/autostart"><fieldset><legend>Opstarten</legend>
+<label style="font-weight:normal"><input type="checkbox" name="aan" value="1" style="width:auto" {'checked' if cfg.get('autostart', True) else ''}> Automatisch starten met Windows</label>
+<p><small>{'Staat aan.' if autostart_aan else ('Staat uit.' if autostart_mogelijk else 'Alleen in de .exe op Windows.')}</small></p>
 <button type="submit">Opslaan</button></fieldset></form>
 <form method="post" action="/testbon"><fieldset><legend>Testbon</legend>
 <label>Printer (bonnenprinter of gewone A4-printer)</label>
@@ -373,6 +400,13 @@ fieldset{{border:1px solid #ddd;border-radius:8px;margin:1rem 0;padding:.5rem 1r
 
 
 def main() -> None:
+    # Eerste keer (of exe verplaatst): zet zichzelf in de opstartlijst, tenzij uitgezet.
+    try:
+        import autostart
+        if lees_config().get('autostart', True):
+            autostart.zet(True)
+    except Exception:
+        pass
     server = ThreadingHTTPServer(('127.0.0.1', POORT), Handler)
     print(f'PVDB Print Helper {VERSIE} draait op http://127.0.0.1:{POORT} (alleen deze computer kan erbij)')
     try:
