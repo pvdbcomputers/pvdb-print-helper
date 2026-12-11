@@ -45,3 +45,9 @@ escpos.py             bon -> ESC/POS-opdrachten
 raw_print_win.py      ESC/POS rechtstreeks naar een Windows-printer (RAW)
 printers_win.py       printerlijst van Windows
 direct_print_win.py   HTML -> PDF -> printer (Teelix, A4-printers)
+
+Updates
+-------
+Nieuwe versies staan op https://github.com/pvdbcomputers/pvdb-print-helper/releases/latest
+Op http://127.0.0.1:51888 staat bij "Updates" een knop Bijwerken als er een nieuwe versie is;
+de helper downloadt die, controleert hem (SHA-256), vervangt zichzelf en start opnieuw.

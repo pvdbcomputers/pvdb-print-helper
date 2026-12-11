@@ -1,6 +1,9 @@
-# Bouwt de .exe automatisch op een Windows-machine van GitHub bij elke push, en test de bonopmaak.
+# Bouwt de .exe op een Windows-machine van GitHub bij elke push, test de bonopmaak,
+# en publiceert een release (vX.Y) als die versie nog niet bestaat. De helper haalt updates daar vandaan.
 name: Build PVDB Print Helper
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -10,6 +13,17 @@ jobs:
         with: { python-version: '3.12' }
       - run: pip install pywin32 pyinstaller pillow
       - run: python tests/test_helper.py
-      - run: pyinstaller --onefile --noconsole --hidden-import win32ui --hidden-import win32con --hidden-import gdi_print_win --hidden-import bon_opmaak --hidden-import beeld --hidden-import autostart --hidden-import PIL.ImageWin --name "PVDB Print Helper" pvdb_print_helper.py
+      - run: pyinstaller --onefile --noconsole --hidden-import win32ui --hidden-import win32con --hidden-import gdi_print_win --hidden-import bon_opmaak --hidden-import beeld --hidden-import autostart --hidden-import updater --hidden-import PIL.ImageWin --name "PVDB Print Helper" pvdb_print_helper.py
       - uses: actions/upload-artifact@v4
         with: { name: PVDB-Print-Helper, path: "dist/PVDB Print Helper.exe" }
+      - name: Release publiceren
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSIE=$(python -c "import re;print(re.search(r\"VERSIE = '([^']+)'\", open('pvdb_print_helper.py',encoding='utf-8').read()).group(1))")
+          if gh release view "v$VERSIE" >/dev/null 2>&1; then echo "v$VERSIE bestaat al"; exit 0; fi
+          cp "dist/PVDB Print Helper.exe" PVDB-Print-Helper.exe
+          sha256sum PVDB-Print-Helper.exe | cut -d' ' -f1 > PVDB-Print-Helper.exe.sha256
+          gh release create "v$VERSIE" PVDB-Print-Helper.exe PVDB-Print-Helper.exe.sha256 --title "PVDB Print Helper $VERSIE" --notes "Download PVDB-Print-Helper.exe. Of klik in de helper (http://127.0.0.1:51888) op Bijwerken."

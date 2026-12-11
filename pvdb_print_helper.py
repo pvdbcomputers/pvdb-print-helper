@@ -28,10 +28,11 @@ import html as htmlmod
 import json
 import os
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSIE = '2.8'
+VERSIE = '2.9'
 POORT = 51888
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -232,6 +233,24 @@ class Handler(BaseHTTPRequestHandler):
             self._json(413, {'fout': 'Te groot om af te drukken.'}, origin_ok)
             return
 
+        if pad == '/bijwerken':
+            if not self._lokaal_formulier():
+                self._json(403, {'fout': 'Bijwerken kan alleen op deze computer zelf.'}, False)
+                return
+            try:
+                import updater
+                info = updater.laatste(VERSIE)
+                if not info.get('nieuwer'):
+                    self._pagina(melding=info.get('fout') or 'Je hebt al de nieuwste versie.')
+                    return
+                updater.bijwerken(info)
+            except Exception as e:
+                self._pagina(melding=f'Bijwerken mislukt: {e}', fout=True)
+                return
+            self._pagina(melding=f'Versie {info["versie"]} wordt geïnstalleerd. Over een paar seconden start de helper opnieuw; ververs dan deze pagina.')
+            threading.Timer(1.0, lambda: os._exit(0)).start()
+            return
+
         if pad == '/autostart':
             if not self._lokaal_formulier():
                 self._json(403, {'fout': 'Instellen kan alleen op deze computer zelf.'}, False)
@@ -373,6 +392,19 @@ class Handler(BaseHTTPRequestHandler):
             autostart_mogelijk, autostart_aan = autostart.mogelijk(), autostart.staat_aan()
         except Exception:
             autostart_mogelijk, autostart_aan = False, False
+        try:
+            import updater
+            update = updater.laatste(VERSIE) if (updater.mogelijk() or getattr(self.server, 'test_modus', False)) else {}
+        except Exception:
+            update = {}
+        if update.get('nieuwer'):
+            update_tekst = f'Nieuwe versie {update["versie"]} beschikbaar.'
+        elif update.get('fout'):
+            update_tekst = update['fout']
+        elif update:
+            update_tekst = 'Je hebt de nieuwste versie.'
+        else:
+            update_tekst = 'Updates werken alleen in de .exe op Windows.'
         soorten_tekst = ', '.join(f'{k} = {namen[v]}' for k, v in cfg['soorten'].items())
         pagina = f"""<!doctype html><html lang="nl"><head><meta charset="utf-8">
 <title>PVDB Print Helper</title>
@@ -390,6 +422,10 @@ fieldset{{border:1px solid #ddd;border-radius:8px;margin:1rem 0;padding:.5rem 1r
 <label style="display:block;margin-top:.8rem">Toegestane websites (één per regel, beginnend met https://)</label>
 <textarea name="herkomsten" rows="4">{e(chr(10).join(cfg['herkomsten']))}</textarea>
 <button type="submit">Opslaan</button></fieldset></form>
+<form method="post" action="/bijwerken"><fieldset><legend>Updates</legend>
+<p>Deze versie: <strong>{VERSIE}</strong>. {e(update_tekst)}</p>
+{'<button type="submit">Bijwerken naar ' + e(update.get('versie', '')) + '</button>' if update.get('nieuwer') else ''}
+</fieldset></form>
 <form method="post" action="/autostart"><fieldset><legend>Opstarten</legend>
 <label style="font-weight:normal"><input type="checkbox" name="aan" value="1" style="width:auto" {'checked' if cfg.get('autostart', True) else ''}> Automatisch starten met Windows</label>
 <p><small>{'Staat aan.' if autostart_aan else ('Staat uit.' if autostart_mogelijk else 'Alleen in de .exe op Windows.')}</small></p>

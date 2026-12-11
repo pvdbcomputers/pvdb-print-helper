@@ -61,6 +61,10 @@ ph.schrijf_config(cfg)
 server = ph.ThreadingHTTPServer(('127.0.0.1', 0), ph.Handler)
 server.test_modus = True
 threading.Thread(target=server.serve_forever, daemon=True).start()
+import updater, time as _t
+updater._cache.update(tijd=_t.time(), data={'tag_name': 'v9.0', 'assets': [
+    {'name': 'PVDB-Print-Helper.exe', 'browser_download_url': 'https://github.com/pvdbcomputers/pvdb-print-helper/releases/download/v9.0/PVDB-Print-Helper.exe'},
+    {'name': 'PVDB-Print-Helper.exe.sha256', 'browser_download_url': 'https://github.com/pvdbcomputers/pvdb-print-helper/releases/download/v9.0/PVDB-Print-Helper.exe.sha256'}]})
 basis = f'http://127.0.0.1:{server.server_address[1]}'
 
 
@@ -74,7 +78,7 @@ def req(pad, methode='GET', body=None, headers=None):
 
 
 st, h, b = req('/status', headers={'Origin': 'https://kaatjejanszundert.nl'})
-ok(st == 200 and json.loads(b)['versie'] == '2.8' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
+ok(st == 200 and json.loads(b)['versie'] == '2.9' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
 st, h, b = req('/status', headers={'Origin': 'https://evil.example'})
 ok('Access-Control-Allow-Origin' not in h, 'no CORS for unknown site')
 st, h, b = req('/printers', methode='OPTIONS', headers={'Origin': 'https://kaatjejanszundert.nl', 'Access-Control-Request-Private-Network': 'true'})
@@ -153,6 +157,18 @@ st, h, b = req('/voorkeur', 'POST', json.dumps({'printer': 'x'}).encode(), {'X-P
 ok(st == 403, 'voorkeur needs token')
 st, h, b = req('/')
 ok(b'<option selected>EPSON TM-T20III Receipt</option>' in b, 'helper page preselects remembered printer')
+st, h, b = req('/')
+ok(b'Nieuwe versie 9.0 beschikbaar' in b and b'Bijwerken naar 9.0' in b, 'page offers update')
+ok(updater.versie_tuple('v2.10') > updater.versie_tuple('2.9') and not updater.laatste('9.0')['nieuwer'], 'version compare')
+st, h, b = req('/bijwerken', 'POST', b'', {'Origin': 'https://evil.example', 'Content-Type': 'application/x-www-form-urlencoded'})
+ok(st == 403, 'other website cannot trigger update')
+st, h, b = req('/bijwerken', 'POST', b'', {'Content-Type': 'application/x-www-form-urlencoded'})
+ok(st == 200 and b'alleen in de .exe' in b, 'update refused outside the Windows exe')
+try:
+    updater.bijwerken({'exe': 'https://evil.example/x.exe', 'sha': 'https://evil.example/x'})
+    ok(False, 'foreign download url refused')
+except RuntimeError as e:
+    ok(True, 'foreign download url refused')
 
 server.shutdown()
 print('\n' + ('ALLES GOED' if not fouten else f'{fouten} MISLUKT'))
