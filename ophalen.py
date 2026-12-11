@@ -18,8 +18,11 @@ _logo = {'hash': None, 'b64': ''}
 
 
 def _http(url: str, token: str, methode: str = 'GET', timeout: int = 15) -> dict:
-    req = urllib.request.Request(url, method=methode, data=b'' if methode == 'POST' else None,
-                                 headers={'X-Print-Token': token, 'User-Agent': 'PVDB-Print-Helper', 'Accept': 'application/json'})
+    # Altijd POST met de sleutel ook in de body: sommige hosts halen eigen headers weg,
+    # en POST wordt nooit door een cache onthouden.
+    req = urllib.request.Request(url, method='POST', data=json.dumps({'token': token}).encode('utf-8'),
+                                 headers={'X-Print-Token': token, 'Content-Type': 'application/json',
+                                          'User-Agent': 'PVDB-Print-Helper', 'Accept': 'application/json'})
     with urllib.request.urlopen(req, timeout=timeout) as r:   # noqa: S310 (adres ingesteld op deze pc)
         return json.loads(r.read().decode('utf-8') or '{}')
 

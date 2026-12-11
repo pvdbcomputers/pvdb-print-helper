@@ -33,7 +33,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSIE = '2.14'
+VERSIE = '2.15'
 POORT = 51888
 MAX_BYTES = 8 * 1024 * 1024
 
