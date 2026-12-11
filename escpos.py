@@ -54,7 +54,7 @@ def bon_naar_escpos(regels: list, breedte: int = 48, snijden: bool = True, lade:
         if r.get('img'):
             try:
                 import beeld
-                dots = 576 if breedte >= 48 else 384
+                dots = max(384, min(breedte * 12, 576))   # 48 tekens = 576 punten, 42 = 504, 32 = 384
                 fractie = max(0.2, min(float(r.get('w', 0.7) or 0.7), 1.0))
                 uit += ESC + b'a' + bytes([UITLIJNING.get(r.get('a', 'c'), 1)])
                 uit += beeld.naar_escpos(beeld.laad(str(r['img'])), int(dots * fractie))
