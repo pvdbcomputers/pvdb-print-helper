@@ -32,7 +32,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSIE = '2.9'
+VERSIE = '2.10'
 POORT = 51888
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -57,7 +57,7 @@ def config_pad() -> str:
 
 
 def lees_config() -> dict:
-    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN), 'soorten': {}, 'autostart': True, 'printer': ''}
+    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN), 'soorten': {}, 'autostart': True, 'printer': '', 'donker': True}
     pad = config_pad()
     oud = os.path.join(_basismap(), 'TeelixPrintHelper', 'instellingen.json')
     bron = pad if os.path.isfile(pad) else (oud if os.path.isfile(oud) else None)
@@ -69,6 +69,8 @@ def lees_config() -> dict:
             if isinstance(data.get('herkomsten'), list):
                 cfg['herkomsten'] = [str(h).strip().rstrip('/') for h in data['herkomsten'] if str(h).strip()]
             cfg['printer'] = str(data.get('printer', '') or '')
+            if 'donker' in data:
+                cfg['donker'] = bool(data['donker'])
             if 'autostart' in data:
                 cfg['autostart'] = bool(data['autostart'])
             if isinstance(data.get('soorten'), dict):
@@ -80,7 +82,7 @@ def lees_config() -> dict:
 
 def schrijf_config(cfg: dict) -> None:
     with open(config_pad(), 'w', encoding='utf-8') as f:
-        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', []), 'soorten': cfg.get('soorten', {}), 'autostart': bool(cfg.get('autostart', True)), 'printer': cfg.get('printer', '')}, f, indent=2)
+        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', []), 'soorten': cfg.get('soorten', {}), 'autostart': bool(cfg.get('autostart', True)), 'printer': cfg.get('printer', ''), 'donker': bool(cfg.get('donker', True))}, f, indent=2)
 
 
 def printerlijst() -> dict:
@@ -133,7 +135,7 @@ def druk_bon(printernaam: str, regels: list, breedte: int = 48, snijden: bool = 
         modus = soort_van(printernaam)
     if modus == 'bon':
         from escpos import bon_naar_escpos
-        stuur_naar_bonprinter(printernaam, bon_naar_escpos(regels, breedte=breedte, snijden=snijden, lade=lade))
+        stuur_naar_bonprinter(printernaam, bon_naar_escpos(regels, breedte=breedte, snijden=snijden, lade=lade, donker=lees_config().get('donker', True)))
     else:
         from bon_opmaak import bon_naar_printregels
         stuur_naar_gewone_printer(printernaam, bon_naar_printregels(regels, breedte), breedte)
@@ -286,6 +288,7 @@ class Handler(BaseHTTPRequestHandler):
                 printer = velden.get('printer', [''])[0].strip()
                 keuze = velden.get('soort', ['auto'])[0]
                 cfg = lees_config()
+                cfg['donker'] = velden.get('donker', [''])[0] == '1'
                 if printer:
                     cfg['printer'] = printer
                 if keuze in ('bon', 'gewoon'):
@@ -439,6 +442,7 @@ fieldset{{border:1px solid #ddd;border-radius:8px;margin:1rem 0;padding:.5rem 1r
 <option value="bon">Bonnenprinter (80/58 mm, ESC/POS)</option>
 <option value="gewoon">Gewone printer (A4, inkjet/laser)</option>
 </select>
+<label style="font-weight:normal;display:block;margin-top:.8rem"><input type="checkbox" name="donker" value="1" style="width:auto" {'checked' if cfg.get('donker', True) else ''}> Donker printen (dikke letters, hoogste dichtheid, langzamer) – alleen bonnenprinters</label>
 <p><small>Wordt per printer onthouden. Ingesteld: {e(soorten_tekst) or 'nog niets'}</small></p>
 <button type="submit">Opslaan en testbon printen</button>
 <p><small>{e(printers.get('fout') or '')}</small></p></fieldset></form>

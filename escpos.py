@@ -35,15 +35,21 @@ def _codeer(tekst: str) -> bytes:
     return tekst.encode('cp858', errors='replace')
 
 
-def bon_naar_escpos(regels: list, breedte: int = 48, snijden: bool = True, lade: bool = False) -> bytes:
+def bon_naar_escpos(regels: list, breedte: int = 48, snijden: bool = True, lade: bool = False, donker: bool = False) -> bytes:
     """
     breedte = aantal tekens per regel in normale grootte (80 mm-printer: 48, 58 mm-printer: 32).
+    donker  = alle tekst vet + dubbel aangezet, hoogste printdichtheid en laagste snelheid
+              (dichtheid/snelheid: Epson GS ( K; printers die dat niet kennen negeren het).
     """
     if not isinstance(regels, list):
         raise ValueError('regels moet een lijst zijn')
     uit = bytearray()
     uit += ESC + b'@'          # printer resetten
     uit += ESC + b't' + bytes([19])  # tekentabel PC858 (euroteken)
+    if donker:
+        uit += GS + b'(K' + bytes([2, 0, 49, 6])   # printdichtheid +6 (maximaal)
+        uit += GS + b'(K' + bytes([2, 0, 50, 1])   # printsnelheid 1 (langzaamst = zwartst)
+        uit += ESC + b'G\x01'                       # dubbel aanzetten
 
     for r in regels[:400]:     # bovengrens: een bon is nooit honderden regels
         if not isinstance(r, dict):
@@ -71,7 +77,7 @@ def bon_naar_escpos(regels: list, breedte: int = 48, snijden: bool = True, lade:
         grootte = r.get('s', 'n') if r.get('s', 'n') in GROOTTE else 'n'
         cols = breedte // 2 if grootte in ('w', 'wh') else breedte
         uit += ESC + b'a' + bytes([UITLIJNING.get(r.get('a', 'l'), 0)])
-        uit += ESC + b'E' + (b'\x01' if r.get('b') else b'\x00')
+        uit += ESC + b'E' + (b'\x01' if (r.get('b') or donker) else b'\x00')
         uit += GS + b'B' + (b'\x01' if r.get('inv') else b'\x00')
         uit += GS + b'!' + bytes([GROOTTE[grootte]])
 
