@@ -64,7 +64,7 @@ def bon_naar_escpos(regels: list, breedte: int = 48, snijden: bool = True, lade:
             continue
         if r.get('hr'):
             teken = r['hr'] if isinstance(r['hr'], str) and len(r['hr']) == 1 else '-'
-            uit += ESC + b'a\x00' + ESC + b'E\x00' + GS + b'!\x00'
+            uit += ESC + b'a\x00' + ESC + b'E\x00' + GS + b'!\x00' + GS + b'B\x00'
             uit += _codeer(teken * breedte) + b'\n'
             continue
 
