@@ -91,7 +91,11 @@ def bon_naar_escpos(regels: list, breedte: int = 48, snijden: bool = True, lade:
             for alinea in tekst.split('\n'):
                 delen = textwrap.wrap(alinea, max(4, cols - inspring)) or ['']
                 for deel in delen:
-                    uit += _codeer(' ' * inspring + deel) + b'\n'
+                    if r.get('inv') and inspring:
+                        # inspringing niet zwart maken, alleen de tekst zelf
+                        uit += GS + b'B\x00' + _codeer(' ' * inspring) + GS + b'B\x01' + _codeer(deel) + b'\n'
+                    else:
+                        uit += _codeer(' ' * inspring + deel) + b'\n'
 
     # Terug naar normaal, doorvoeren zodat het papier voorbij het mes komt, en afsnijden.
     uit += ESC + b'E\x00' + GS + b'B\x00' + GS + b'!\x00' + ESC + b'a\x00'

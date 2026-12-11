@@ -45,5 +45,5 @@ def bon_naar_printregels(regels: list, breedte: int = 48) -> list:
             inspring = int(r.get('ind', 0) or 0)
             for alinea in str(r.get('t', '')).split('\n'):
                 for deel in textwrap.wrap(alinea, max(4, cols - inspring)) or ['']:
-                    uit.append(dict(basis, tekst=' ' * inspring + deel))
+                    uit.append(dict(basis, tekst=' ' * inspring + deel, ind=inspring))
     return uit

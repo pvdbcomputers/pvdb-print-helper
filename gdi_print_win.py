@@ -117,7 +117,9 @@ def print_gdi(printernaam: str, printregels: list, breedte: int = 48, documentna
                 x = marge
             dc.SelectObject(font(s, bool(r.get('b'))))
             if r.get('inv'):
-                dc.FillSolidRect((marge, y, marge + kolom, y + hoog), 0x000000)
+                breedte_teken = cw * (2 if s in ('w', 'wh') else 1)
+                ind = int(r.get('ind', 0) or 0)
+                dc.FillSolidRect((x + ind * breedte_teken, y, x + tw, y + hoog), 0x000000)
                 dc.SetTextColor(0xFFFFFF)
             else:
                 dc.SetTextColor(0x000000)
