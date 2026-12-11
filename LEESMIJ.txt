@@ -24,7 +24,7 @@ Installeren op de keuken-pc
 ---------------------------
 1. Sluit de bonnenprinter aan en installeer de Windows-driver (Epson: "EPSON TM-T20III Receipt").
 2. Stop een eventueel draaiende "Teelix Print Helper.exe" (Taakbeheer). Beide gebruiken poort 51888.
-3. Zet "PVDB Print Helper.exe" in de map Opstarten (Win+R, shell:startup) en start hem.
+3. Zet "PVDB Print Helper.exe" in een vaste map (bv. C:\PVDB) en start hem. Hij zet zichzelf in de opstartlijst van Windows (uit te zetten op http://127.0.0.1:51888).
 4. Open http://127.0.0.1:51888 op die pc:
    - Sleutel: staat op het keukenscherm van de bestelmodule (Broodjes > Keukenscherm > Printer).
    - Toegestane websites: https://kaatjejanszundert.nl erbij zetten. Opslaan.
