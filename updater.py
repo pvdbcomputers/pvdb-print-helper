@@ -43,8 +43,8 @@ def _get(url: str, timeout: int = 10) -> bytes:
 
 
 def laatste(huidig: str, ophalen=_get) -> dict:
-    """{'nieuwer': bool, 'versie': 'x.y', 'exe': url, 'sha': url} of {'fout': ...}. Een uur gecached."""
-    if _cache['data'] is not None and time.time() - _cache['tijd'] < 3600:
+    """{'nieuwer': bool, 'versie': 'x.y', 'exe': url, 'sha': url} of {'fout': ...}. Vijf minuten gecached."""
+    if _cache['data'] is not None and time.time() - _cache['tijd'] < 300:
         data = _cache['data']
     else:
         try:

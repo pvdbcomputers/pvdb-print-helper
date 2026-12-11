@@ -32,7 +32,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSIE = '2.10'
+VERSIE = '2.11'
 POORT = 51888
 MAX_BYTES = 8 * 1024 * 1024
 
