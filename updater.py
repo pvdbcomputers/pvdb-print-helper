@@ -91,5 +91,9 @@ def bijwerken(info: dict, ophalen=_get) -> str:
             f'start "" "{huidig}"\r\n'
             'del "%~f0"\r\n'
         )
-    subprocess.Popen(['cmd', '/c', script], creationflags=0x08000000 | 0x00000008)  # geen venster, los proces
+    # Schone omgeving: anders denkt de nieuwe exe dat hij bij de oude (stoppende) exe hoort
+    # en zoekt hij python312.dll in de tijdelijke map van de oude ("Failed to load Python DLL").
+    env = {k: v for k, v in os.environ.items() if not (k.startswith('_MEI') or k.startswith('_PYI') or k == 'TCL_LIBRARY' or k == 'TK_LIBRARY')}
+    env['PYINSTALLER_RESET_ENVIRONMENT'] = '1'
+    subprocess.Popen(['cmd', '/c', script], creationflags=0x08000000 | 0x00000008, env=env, close_fds=True)  # geen venster, los proces
     return script
