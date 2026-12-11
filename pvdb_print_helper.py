@@ -31,7 +31,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSIE = '2.5'
+VERSIE = '2.6'
 POORT = 51888
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -56,7 +56,7 @@ def config_pad() -> str:
 
 
 def lees_config() -> dict:
-    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN), 'soorten': {}, 'autostart': True}
+    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN), 'soorten': {}, 'autostart': True, 'printer': ''}
     pad = config_pad()
     oud = os.path.join(_basismap(), 'TeelixPrintHelper', 'instellingen.json')
     bron = pad if os.path.isfile(pad) else (oud if os.path.isfile(oud) else None)
@@ -67,6 +67,7 @@ def lees_config() -> dict:
             cfg['token'] = str(data.get('token', ''))
             if isinstance(data.get('herkomsten'), list):
                 cfg['herkomsten'] = [str(h).strip().rstrip('/') for h in data['herkomsten'] if str(h).strip()]
+            cfg['printer'] = str(data.get('printer', '') or '')
             if 'autostart' in data:
                 cfg['autostart'] = bool(data['autostart'])
             if isinstance(data.get('soorten'), dict):
@@ -78,7 +79,7 @@ def lees_config() -> dict:
 
 def schrijf_config(cfg: dict) -> None:
     with open(config_pad(), 'w', encoding='utf-8') as f:
-        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', []), 'soorten': cfg.get('soorten', {}), 'autostart': bool(cfg.get('autostart', True))}, f, indent=2)
+        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', []), 'soorten': cfg.get('soorten', {}), 'autostart': bool(cfg.get('autostart', True)), 'printer': cfg.get('printer', '')}, f, indent=2)
 
 
 def printerlijst() -> dict:
@@ -216,7 +217,9 @@ class Handler(BaseHTTPRequestHandler):
             if not self._token_klopt():
                 self._json(403, {'fout': 'Ongeldige of ontbrekende sleutel.'}, origin_ok)
                 return
-            self._json(200, printerlijst(), origin_ok)
+            lijst = printerlijst()
+            lijst['voorkeur'] = lees_config().get('printer', '')
+            self._json(200, lijst, origin_ok)
             return
         self._json(404, {'fout': 'Onbekend adres.'}, origin_ok)
 
@@ -264,6 +267,8 @@ class Handler(BaseHTTPRequestHandler):
                 printer = velden.get('printer', [''])[0].strip()
                 keuze = velden.get('soort', ['auto'])[0]
                 cfg = lees_config()
+                if printer:
+                    cfg['printer'] = printer
                 if keuze in ('bon', 'gewoon'):
                     cfg['soorten'][printer] = keuze
                 else:
@@ -277,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._pagina(melding=f'Testbon mislukt: {e}', fout=True)
             return
 
-        if pad not in ('/print-pdf', '/print-bon'):
+        if pad not in ('/print-pdf', '/print-bon', '/voorkeur'):
             self._json(404, {'fout': 'Onbekend adres.'}, origin_ok)
             return
         if not self._token_klopt():
@@ -291,8 +296,19 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {'fout': 'Ongeldig verzoek.'}, origin_ok)
             return
         printernaam = str(gegevens.get('printer', '')).strip()
+        if pad == '/voorkeur':
+            # Keukenscherm onthoudt de gekozen printer ook hier, op de pc zelf.
+            cfg = lees_config()
+            cfg['printer'] = printernaam[:200]
+            if gegevens.get('soort') in ('bon', 'gewoon'):
+                cfg['soorten'][printernaam] = gegevens['soort']
+            schrijf_config(cfg)
+            self._json(200, {'ok': True, 'printer': cfg['printer']}, origin_ok)
+            return
+        if printernaam == '' and pad == '/print-bon':
+            printernaam = lees_config().get('printer', '')
         if printernaam == '':
-            self._json(400, {'fout': 'Geen printernaam meegekregen.'}, origin_ok)
+            self._json(400, {'fout': 'Geen printer gekozen. Kies hem op het keukenscherm (Printer) of op http://127.0.0.1:51888.'}, origin_ok)
             return
 
         if pad == '/print-bon':
@@ -347,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
         verborgen = (huidig[:4] + '…') if huidig else '(nog niet ingesteld)'
         printers = printerlijst()
         opties = ''.join(
-            f'<option{" selected" if p == printers.get("standaard") else ""}>{htmlmod.escape(p)}</option>'
+            f'<option{" selected" if p == (cfg.get("printer") or printers.get("standaard")) else ""}>{htmlmod.escape(p)}</option>'
             for p in printers.get('printers', [])
         )
         e = htmlmod.escape
