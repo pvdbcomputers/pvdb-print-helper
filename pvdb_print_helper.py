@@ -29,10 +29,11 @@ import json
 import os
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSIE = '2.13'
+VERSIE = '2.14'
 POORT = 51888
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -57,7 +58,7 @@ def config_pad() -> str:
 
 
 def lees_config() -> dict:
-    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN), 'soorten': {}, 'autostart': True, 'printer': '', 'donker': True, 'breedtes': {}}
+    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN), 'soorten': {}, 'autostart': True, 'printer': '', 'donker': True, 'breedtes': {}, 'ophalen': ''}
     pad = config_pad()
     oud = os.path.join(_basismap(), 'TeelixPrintHelper', 'instellingen.json')
     bron = pad if os.path.isfile(pad) else (oud if os.path.isfile(oud) else None)
@@ -71,6 +72,7 @@ def lees_config() -> dict:
             cfg['printer'] = str(data.get('printer', '') or '')
             if 'donker' in data:
                 cfg['donker'] = bool(data['donker'])
+            cfg['ophalen'] = str(data.get('ophalen', '') or '')
             if isinstance(data.get('breedtes'), dict):
                 cfg['breedtes'] = {str(k): int(v) for k, v in data['breedtes'].items() if str(v).isdigit() and int(v) in (32, 42, 48)}
             if 'autostart' in data:
@@ -84,7 +86,7 @@ def lees_config() -> dict:
 
 def schrijf_config(cfg: dict) -> None:
     with open(config_pad(), 'w', encoding='utf-8') as f:
-        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', []), 'soorten': cfg.get('soorten', {}), 'autostart': bool(cfg.get('autostart', True)), 'printer': cfg.get('printer', ''), 'donker': bool(cfg.get('donker', True)), 'breedtes': cfg.get('breedtes', {})}, f, indent=2)
+        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', []), 'soorten': cfg.get('soorten', {}), 'autostart': bool(cfg.get('autostart', True)), 'printer': cfg.get('printer', ''), 'donker': bool(cfg.get('donker', True)), 'breedtes': cfg.get('breedtes', {}), 'ophalen': cfg.get('ophalen', '')}, f, indent=2)
 
 
 def printerlijst() -> dict:
@@ -257,6 +259,22 @@ class Handler(BaseHTTPRequestHandler):
             threading.Timer(1.0, lambda: os._exit(0)).start()
             return
 
+        if pad == '/ophalen':
+            if not self._lokaal_formulier():
+                self._json(403, {'fout': 'Instellen kan alleen op deze computer zelf.'}, False)
+                return
+            site = parse_qs(ruw.decode('utf-8')).get('site', [''])[0].strip().rstrip('/')
+            if site and not site.startswith('https://'):
+                self._pagina(melding='Het adres moet met https:// beginnen.', fout=True)
+                return
+            cfg = lees_config()
+            cfg['ophalen'] = site
+            if site and site not in cfg['herkomsten']:
+                cfg['herkomsten'].append(site)
+            schrijf_config(cfg)
+            self._pagina(melding=f'Bestellingen worden nu automatisch opgehaald van {site}.' if site else 'Automatisch ophalen staat uit.')
+            return
+
         if pad == '/autostart':
             if not self._lokaal_formulier():
                 self._json(403, {'fout': 'Instellen kan alleen op deze computer zelf.'}, False)
@@ -418,6 +436,19 @@ class Handler(BaseHTTPRequestHandler):
             update_tekst = 'Je hebt de nieuwste versie.'
         else:
             update_tekst = 'Updates werken alleen in de .exe op Windows.'
+        try:
+            import ophalen as _oph
+            st = _oph.STATUS
+            if not cfg.get('ophalen'):
+                ophaal_tekst = 'Staat uit.'
+            elif st.get('fout'):
+                ophaal_tekst = 'Let op: ' + st['fout']
+            elif st.get('laatst'):
+                ophaal_tekst = 'Werkt. Laatst gekeken om ' + time.strftime('%H:%M:%S', time.localtime(st['laatst'])) + (f". Laatste bon: {st['laatste_bon']}" if st.get('laatste_bon') else '') + f". Geprint sinds opstarten: {st.get('geprint', 0)}."
+            else:
+                ophaal_tekst = 'Bezig met verbinden…'
+        except Exception:
+            ophaal_tekst = ''
         _gekozen = cfg.get('printer') or printers.get('standaard') or ''
         huidige_breedte = cfg.get('breedtes', {}).get(_gekozen, 48)
         soorten_tekst = ', '.join(f'{k} = {namen[v]}' for k, v in cfg['soorten'].items())
@@ -436,6 +467,12 @@ fieldset{{border:1px solid #ddd;border-radius:8px;margin:1rem 0;padding:.5rem 1r
 <input type="text" name="token" autocomplete="off" placeholder="Plak hier de sleutel (leeg = niet wijzigen)">
 <label style="display:block;margin-top:.8rem">Toegestane websites (één per regel, beginnend met https://)</label>
 <textarea name="herkomsten" rows="4">{e(chr(10).join(cfg['herkomsten']))}</textarea>
+<button type="submit">Opslaan</button></fieldset></form>
+<form method="post" action="/ophalen"><fieldset><legend>Bestellingen automatisch printen</legend>
+<p>De helper haalt elke paar seconden nieuwe betaalde bestellingen op en print ze. Er hoeft dan geen keukenscherm open te staan; alleen deze pc moet aanstaan.</p>
+<label>Website (leeg = uit)</label>
+<input type="text" name="site" value="{e(cfg.get('ophalen', ''))}" placeholder="https://kaatjejanszundert.nl">
+<p><small>{e(ophaal_tekst)}</small></p>
 <button type="submit">Opslaan</button></fieldset></form>
 <form method="post" action="/bijwerken"><fieldset><legend>Updates</legend>
 <p>Deze versie: <strong>{VERSIE}</strong>. {e(update_tekst)}</p>
@@ -482,6 +519,11 @@ def main() -> None:
     except Exception:
         pass
     server = ThreadingHTTPServer(('127.0.0.1', POORT), Handler)
+    try:
+        import ophalen
+        ophalen.start(lees_config, lambda printer, regels, breedte: druk_bon(printer, regels, breedte))
+    except Exception:
+        pass
     print(f'PVDB Print Helper {VERSIE} draait op http://127.0.0.1:{POORT} (alleen deze computer kan erbij)')
     try:
         server.serve_forever()

@@ -78,7 +78,7 @@ def req(pad, methode='GET', body=None, headers=None):
 
 
 st, h, b = req('/status', headers={'Origin': 'https://kaatjejanszundert.nl'})
-ok(st == 200 and json.loads(b)['versie'] == '2.13' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
+ok(st == 200 and json.loads(b)['versie'] == '2.14' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
 st, h, b = req('/status', headers={'Origin': 'https://evil.example'})
 ok('Access-Control-Allow-Origin' not in h, 'no CORS for unknown site')
 st, h, b = req('/printers', methode='OPTIONS', headers={'Origin': 'https://kaatjejanszundert.nl', 'Access-Control-Request-Private-Network': 'true'})
@@ -102,7 +102,7 @@ ok(st == 400, 'print-bon refuses empty receipt')
 st, h, b = req('/instellen', 'POST', b'token=gekaapt', {'Origin': 'https://evil.example', 'Content-Type': 'application/x-www-form-urlencoded'})
 ok(st == 403 and ph.lees_config()['token'] == 'geheim123', 'remote site cannot change token (CSRF)')
 st, h, b = req('/instellen', 'POST', b'token=&herkomsten=https%3A%2F%2Fkaatjejanszundert.nl%0Ahttp%3A%2F%2Fonveilig.nl', {'Content-Type': 'application/x-www-form-urlencoded'})
-ok(st == 200 and ph.lees_config() == {'token': 'geheim123', 'herkomsten': ['https://kaatjejanszundert.nl'], 'soorten': {}, 'autostart': True, 'printer': '', 'donker': True, 'breedtes': {}}, 'local form saves sites (https only), empty token keeps old')
+ok(st == 200 and ph.lees_config() == {'token': 'geheim123', 'herkomsten': ['https://kaatjejanszundert.nl'], 'soorten': {}, 'autostart': True, 'printer': '', 'donker': True, 'breedtes': {}, 'ophalen': ''}, 'local form saves sites (https only), empty token keeps old')
 st, h, b = req('/testbon', 'POST', b'printer=EPSON+TM-T20III+Receipt', {'Content-Type': 'application/x-www-form-urlencoded'})
 ok(st == 200 and b'Testbon gestuurd' in b and b'PVDB Print Helper' in gestuurd[-1][1], 'test receipt from local page')
 st, h, b = req('/')
@@ -179,6 +179,33 @@ st, h, b = req('/print-bon', 'POST', json.dumps({'printer': 'EPSON TM-T88IV Rece
 ok(st == 200 and b'-' * 42 + b'\n' in gestuurd[-1][1] and b'-' * 43 not in gestuurd[-1][1], 'saved width beats width sent by browser')
 st, h, b = req('/')
 ok(b'<option value="42" selected>' in b, 'helper page shows saved width')
+
+# Automatisch ophalen
+import ophalen
+calls, gedrukt = [], []
+def nephttp(url, token, methode='GET', timeout=15):
+    calls.append((methode, url, token))
+    if url.endswith('/printqueue'):
+        return {'orders': [{'id': 21, 'bon': [{'t': 'BESTELLING #21'}]}, {'id': 22, 'bon': [{'t': 'B22'}]}], 'logo_hash': 'abc'}
+    if url.endswith('/printlogo'):
+        return {'logo': 'LOGO64'}
+    return {'ok': True}
+n = ophalen.ronde('https://kaatjejanszundert.nl/', 'tok', 'EPSON', lambda r: gedrukt.append(r), nephttp)
+ok(n == 2 and gedrukt[0][0] == {'img': 'LOGO64', 'w': 0.45, 'a': 'c'} and gedrukt[0][1]['t'] == 'BESTELLING #21', 'pull: prints new orders with logo')
+ok(calls[0] == ('GET', 'https://kaatjejanszundert.nl/wp-json/kjb/v1/printqueue', 'tok'), 'pull: right url and token')
+calls.clear()
+def kapot(r): raise RuntimeError('papier op')
+n = ophalen.ronde('https://kaatjejanszundert.nl', 'tok', 'EPSON', kapot, nephttp)
+ok(n == 0 and ('POST', 'https://kaatjejanszundert.nl/wp-json/kjb/v1/printqueue/21/mislukt', 'tok') in calls and 'papier op' in ophalen.STATUS['fout'], 'pull: failed print is handed back')
+calls.clear()
+n = ophalen.ronde('https://kaatjejanszundert.nl', 'tok', '', lambda r: None, nephttp)
+ok(n == 0 and any(c[1].endswith('/21/mislukt') for c in calls) and any(c[1].endswith('/22/mislukt') for c in calls), 'pull: no printer chosen -> all handed back')
+st, h, b = req('/ophalen', 'POST', b'site=https%3A%2F%2Fkaatjejanszundert.nl%2F', {'Content-Type': 'application/x-www-form-urlencoded'})
+ok(ph.lees_config()['ophalen'] == 'https://kaatjejanszundert.nl' and b'automatisch opgehaald' in b, 'pull site saved from local page')
+st, h, b = req('/ophalen', 'POST', b'site=http%3A%2F%2Fonveilig.nl', {'Content-Type': 'application/x-www-form-urlencoded'})
+ok(b'https://' in b and ph.lees_config()['ophalen'] == 'https://kaatjejanszundert.nl', 'pull site must be https')
+st, h, b = req('/ophalen', 'POST', b'site=https%3A%2F%2Fevil.example', {'Origin': 'https://evil.example', 'Content-Type': 'application/x-www-form-urlencoded'})
+ok(st == 403, 'other website cannot set pull site')
 
 server.shutdown()
 print('\n' + ('ALLES GOED' if not fouten else f'{fouten} MISLUKT'))
