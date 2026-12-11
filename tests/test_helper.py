@@ -78,7 +78,7 @@ def req(pad, methode='GET', body=None, headers=None):
 
 
 st, h, b = req('/status', headers={'Origin': 'https://kaatjejanszundert.nl'})
-ok(st == 200 and json.loads(b)['versie'] == '2.12' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
+ok(st == 200 and json.loads(b)['versie'] == '2.13' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
 st, h, b = req('/status', headers={'Origin': 'https://evil.example'})
 ok('Access-Control-Allow-Origin' not in h, 'no CORS for unknown site')
 st, h, b = req('/printers', methode='OPTIONS', headers={'Origin': 'https://kaatjejanszundert.nl', 'Access-Control-Request-Private-Network': 'true'})
@@ -102,7 +102,7 @@ ok(st == 400, 'print-bon refuses empty receipt')
 st, h, b = req('/instellen', 'POST', b'token=gekaapt', {'Origin': 'https://evil.example', 'Content-Type': 'application/x-www-form-urlencoded'})
 ok(st == 403 and ph.lees_config()['token'] == 'geheim123', 'remote site cannot change token (CSRF)')
 st, h, b = req('/instellen', 'POST', b'token=&herkomsten=https%3A%2F%2Fkaatjejanszundert.nl%0Ahttp%3A%2F%2Fonveilig.nl', {'Content-Type': 'application/x-www-form-urlencoded'})
-ok(st == 200 and ph.lees_config() == {'token': 'geheim123', 'herkomsten': ['https://kaatjejanszundert.nl'], 'soorten': {}, 'autostart': True, 'printer': '', 'donker': True}, 'local form saves sites (https only), empty token keeps old')
+ok(st == 200 and ph.lees_config() == {'token': 'geheim123', 'herkomsten': ['https://kaatjejanszundert.nl'], 'soorten': {}, 'autostart': True, 'printer': '', 'donker': True, 'breedtes': {}}, 'local form saves sites (https only), empty token keeps old')
 st, h, b = req('/testbon', 'POST', b'printer=EPSON+TM-T20III+Receipt', {'Content-Type': 'application/x-www-form-urlencoded'})
 ok(st == 200 and b'Testbon gestuurd' in b and b'PVDB Print Helper' in gestuurd[-1][1], 'test receipt from local page')
 st, h, b = req('/')
@@ -172,6 +172,13 @@ try:
     ok(False, 'foreign download url refused')
 except RuntimeError as e:
     ok(True, 'foreign download url refused')
+
+st, h, b = req('/voorkeur', 'POST', json.dumps({'printer': 'EPSON TM-T88IV Receipt', 'breedte': 42}).encode(), H)
+ok(ph.lees_config()['breedtes'] == {'EPSON TM-T88IV Receipt': 42}, 'paper width remembered per printer')
+st, h, b = req('/print-bon', 'POST', json.dumps({'printer': 'EPSON TM-T88IV Receipt', 'breedte': 48, 'regels': [{'hr': True}]}).encode(), H)
+ok(st == 200 and b'-' * 42 + b'\n' in gestuurd[-1][1] and b'-' * 43 not in gestuurd[-1][1], 'saved width beats width sent by browser')
+st, h, b = req('/')
+ok(b'<option value="42" selected>' in b, 'helper page shows saved width')
 
 server.shutdown()
 print('\n' + ('ALLES GOED' if not fouten else f'{fouten} MISLUKT'))

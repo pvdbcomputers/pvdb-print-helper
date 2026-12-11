@@ -32,7 +32,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSIE = '2.12'
+VERSIE = '2.13'
 POORT = 51888
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -57,7 +57,7 @@ def config_pad() -> str:
 
 
 def lees_config() -> dict:
-    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN), 'soorten': {}, 'autostart': True, 'printer': '', 'donker': True}
+    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN), 'soorten': {}, 'autostart': True, 'printer': '', 'donker': True, 'breedtes': {}}
     pad = config_pad()
     oud = os.path.join(_basismap(), 'TeelixPrintHelper', 'instellingen.json')
     bron = pad if os.path.isfile(pad) else (oud if os.path.isfile(oud) else None)
@@ -71,6 +71,8 @@ def lees_config() -> dict:
             cfg['printer'] = str(data.get('printer', '') or '')
             if 'donker' in data:
                 cfg['donker'] = bool(data['donker'])
+            if isinstance(data.get('breedtes'), dict):
+                cfg['breedtes'] = {str(k): int(v) for k, v in data['breedtes'].items() if str(v).isdigit() and int(v) in (32, 42, 48)}
             if 'autostart' in data:
                 cfg['autostart'] = bool(data['autostart'])
             if isinstance(data.get('soorten'), dict):
@@ -82,7 +84,7 @@ def lees_config() -> dict:
 
 def schrijf_config(cfg: dict) -> None:
     with open(config_pad(), 'w', encoding='utf-8') as f:
-        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', []), 'soorten': cfg.get('soorten', {}), 'autostart': bool(cfg.get('autostart', True)), 'printer': cfg.get('printer', ''), 'donker': bool(cfg.get('donker', True))}, f, indent=2)
+        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', []), 'soorten': cfg.get('soorten', {}), 'autostart': bool(cfg.get('autostart', True)), 'printer': cfg.get('printer', ''), 'donker': bool(cfg.get('donker', True)), 'breedtes': cfg.get('breedtes', {})}, f, indent=2)
 
 
 def printerlijst() -> dict:
@@ -221,7 +223,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(403, {'fout': 'Ongeldige of ontbrekende sleutel.'}, origin_ok)
                 return
             lijst = printerlijst()
-            lijst['voorkeur'] = lees_config().get('printer', '')
+            c = lees_config()
+            lijst['voorkeur'] = c.get('printer', '')
+            lijst['breedtes'] = c.get('breedtes', {})
             self._json(200, lijst, origin_ok)
             return
         self._json(404, {'fout': 'Onbekend adres.'}, origin_ok)
@@ -289,6 +293,9 @@ class Handler(BaseHTTPRequestHandler):
                 keuze = velden.get('soort', ['auto'])[0]
                 cfg = lees_config()
                 cfg['donker'] = velden.get('donker', [''])[0] == '1'
+                br = velden.get('breedte', [''])[0]
+                if printer and br in ('32', '42', '48'):
+                    cfg['breedtes'][printer] = int(br)
                 if printer:
                     cfg['printer'] = printer
                 if keuze in ('bon', 'gewoon'):
@@ -297,7 +304,7 @@ class Handler(BaseHTTPRequestHandler):
                     cfg['soorten'].pop(printer, None)
                 schrijf_config(cfg)
                 try:
-                    soort = druk_bon(printer, testbon_regels())
+                    soort = druk_bon(printer, testbon_regels(), lees_config().get('breedtes', {}).get(printer, 48))
                     uitleg = 'als bonnenprinter' if soort == 'bon' else 'als gewone printer (A4)'
                     self._pagina(melding=f'Testbon gestuurd naar {printer} ({uitleg}).')
                 except Exception as e:
@@ -322,6 +329,8 @@ class Handler(BaseHTTPRequestHandler):
             # Keukenscherm onthoudt de gekozen printer ook hier, op de pc zelf.
             cfg = lees_config()
             cfg['printer'] = printernaam[:200]
+            if str(gegevens.get('breedte', '')) in ('32', '42', '48') and printernaam:
+                cfg['breedtes'][printernaam] = int(gegevens['breedte'])
             if gegevens.get('soort') in ('bon', 'gewoon'):
                 cfg['soorten'][printernaam] = gegevens['soort']
             schrijf_config(cfg)
@@ -339,7 +348,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {'fout': 'Geen bonregels meegekregen.'}, origin_ok)
                 return
             try:
-                breedte = max(24, min(int(gegevens.get('breedte', 48) or 48), 64))
+                # Op deze pc ingestelde papierbreedte gaat voor (zelfde voor elke browser/link).
+                breedte = lees_config().get('breedtes', {}).get(printernaam) or max(24, min(int(gegevens.get('breedte', 48) or 48), 64))
                 from bon_opmaak import bon_naar_printregels
                 bon_naar_printregels(regels, breedte)  # controleren
             except (ValueError, TypeError) as e:
@@ -408,6 +418,8 @@ class Handler(BaseHTTPRequestHandler):
             update_tekst = 'Je hebt de nieuwste versie.'
         else:
             update_tekst = 'Updates werken alleen in de .exe op Windows.'
+        _gekozen = cfg.get('printer') or printers.get('standaard') or ''
+        huidige_breedte = cfg.get('breedtes', {}).get(_gekozen, 48)
         soorten_tekst = ', '.join(f'{k} = {namen[v]}' for k, v in cfg['soorten'].items())
         pagina = f"""<!doctype html><html lang="nl"><head><meta charset="utf-8">
 <title>PVDB Print Helper</title>
@@ -436,6 +448,12 @@ fieldset{{border:1px solid #ddd;border-radius:8px;margin:1rem 0;padding:.5rem 1r
 <form method="post" action="/testbon"><fieldset><legend>Testbon</legend>
 <label>Printer (bonnenprinter of gewone A4-printer)</label>
 <select name="printer">{opties or '<option value="">(geen printers gevonden)</option>'}</select>
+<label style="display:block;margin-top:.8rem">Papier</label>
+<select name="breedte">
+<option value="48"{' selected' if huidige_breedte == 48 else ''}>80 mm – 48 tekens per regel (o.a. TM-T20)</option>
+<option value="42"{' selected' if huidige_breedte == 42 else ''}>80 mm – 42 tekens per regel (o.a. TM-T88)</option>
+<option value="32"{' selected' if huidige_breedte == 32 else ''}>58 mm – 32 tekens per regel</option>
+</select>
 <label style="display:block;margin-top:.8rem">Soort printer</label>
 <select name="soort">
 <option value="auto">Automatisch herkennen</option>
