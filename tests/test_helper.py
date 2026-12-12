@@ -78,7 +78,7 @@ def req(pad, methode='GET', body=None, headers=None):
 
 
 st, h, b = req('/status', headers={'Origin': 'https://kaatjejanszundert.nl'})
-ok(st == 200 and json.loads(b)['versie'] == '2.15' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
+ok(st == 200 and json.loads(b)['versie'] == '2.16' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
 st, h, b = req('/status', headers={'Origin': 'https://evil.example'})
 ok('Access-Control-Allow-Origin' not in h, 'no CORS for unknown site')
 st, h, b = req('/printers', methode='OPTIONS', headers={'Origin': 'https://kaatjejanszundert.nl', 'Access-Control-Request-Private-Network': 'true'})
@@ -206,6 +206,8 @@ st, h, b = req('/ophalen', 'POST', b'site=http%3A%2F%2Fonveilig.nl', {'Content-T
 ok(b'https://' in b and ph.lees_config()['ophalen'] == 'https://kaatjejanszundert.nl', 'pull site must be https')
 st, h, b = req('/ophalen', 'POST', b'site=https%3A%2F%2Fevil.example', {'Origin': 'https://evil.example', 'Content-Type': 'application/x-www-form-urlencoded'})
 ok(st == 403, 'other website cannot set pull site')
+
+ok(ph.breedte_voor('EPSON TM-T88IV Receipt') == 42 and ph.breedte_voor('EPSON TM-T20III Receipt') == 48, 'breedte herkend aan printernaam')
 
 server.shutdown()
 print('\n' + ('ALLES GOED' if not fouten else f'{fouten} MISLUKT'))

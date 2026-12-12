@@ -33,7 +33,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSIE = '2.15'
+VERSIE = '2.16'
 POORT = 51888
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -127,6 +127,15 @@ def soort_van(printernaam: str) -> str:
     if gekozen in ('bon', 'gewoon'):
         return gekozen
     return 'bon' if is_bonprinter(printernaam) else 'gewoon'
+
+
+def breedte_voor(printernaam: str) -> int:
+    """Papierbreedte (tekens) voor deze printer: wat op deze pc is ingesteld, anders herkennen aan de naam."""
+    b = lees_config().get('breedtes', {}).get(printernaam)
+    if b:
+        return int(b)
+    import re
+    return 42 if re.search(r'T88|TM-?T70|TM-?m30', printernaam or '', re.I) else 48
 
 
 def druk_bon(printernaam: str, regels: list, breedte: int = 48, snijden: bool = True, lade: bool = False, modus: str = 'auto') -> str:
@@ -322,7 +331,7 @@ class Handler(BaseHTTPRequestHandler):
                     cfg['soorten'].pop(printer, None)
                 schrijf_config(cfg)
                 try:
-                    soort = druk_bon(printer, testbon_regels(), lees_config().get('breedtes', {}).get(printer, 48))
+                    soort = druk_bon(printer, testbon_regels(), breedte_voor(printer))
                     uitleg = 'als bonnenprinter' if soort == 'bon' else 'als gewone printer (A4)'
                     self._pagina(melding=f'Testbon gestuurd naar {printer} ({uitleg}).')
                 except Exception as e:
@@ -367,7 +376,17 @@ class Handler(BaseHTTPRequestHandler):
                 return
             try:
                 # Op deze pc ingestelde papierbreedte gaat voor (zelfde voor elke browser/link).
-                breedte = lees_config().get('breedtes', {}).get(printernaam) or max(24, min(int(gegevens.get('breedte', 48) or 48), 64))
+                cfg_b = lees_config()
+                breedte = cfg_b.get('breedtes', {}).get(printernaam)
+                if not breedte:
+                    # Nog niets ingesteld op deze pc: neem de breedte van het keukenscherm over en onthoud hem,
+                    # zodat het automatisch printen dezelfde breedte gebruikt.
+                    if str(gegevens.get('breedte', '')) in ('32', '42', '48'):
+                        breedte = int(gegevens['breedte'])
+                        cfg_b['breedtes'][printernaam] = breedte
+                        schrijf_config(cfg_b)
+                    else:
+                        breedte = breedte_voor(printernaam)
                 from bon_opmaak import bon_naar_printregels
                 bon_naar_printregels(regels, breedte)  # controleren
             except (ValueError, TypeError) as e:
@@ -450,7 +469,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             ophaal_tekst = ''
         _gekozen = cfg.get('printer') or printers.get('standaard') or ''
-        huidige_breedte = cfg.get('breedtes', {}).get(_gekozen, 48)
+        huidige_breedte = breedte_voor(_gekozen)
         soorten_tekst = ', '.join(f'{k} = {namen[v]}' for k, v in cfg['soorten'].items())
         pagina = f"""<!doctype html><html lang="nl"><head><meta charset="utf-8">
 <title>PVDB Print Helper</title>
@@ -521,7 +540,7 @@ def main() -> None:
     server = ThreadingHTTPServer(('127.0.0.1', POORT), Handler)
     try:
         import ophalen
-        ophalen.start(lees_config, lambda printer, regels, breedte: druk_bon(printer, regels, breedte))
+        ophalen.start(lees_config, lambda printer, regels, breedte: druk_bon(printer, regels, breedte_voor(printer)))
     except Exception:
         pass
     print(f'PVDB Print Helper {VERSIE} draait op http://127.0.0.1:{POORT} (alleen deze computer kan erbij)')
