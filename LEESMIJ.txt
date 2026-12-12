@@ -51,3 +51,5 @@ Updates
 Nieuwe versies staan op https://github.com/pvdbcomputers/pvdb-print-helper/releases/latest
 Op http://127.0.0.1:51888 staat bij "Updates" een knop Bijwerken als er een nieuwe versie is;
 de helper downloadt die, controleert hem (SHA-256), vervangt zichzelf en start opnieuw.
+
+Raspberry Pi: zie pi/LEESMIJ-PI.txt (Pi-editie, installeren met één commando).

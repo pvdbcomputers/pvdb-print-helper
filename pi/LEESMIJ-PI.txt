@@ -1,0 +1,40 @@
+PVDB Print Helper – Pi-editie
+=============================
+
+Een Raspberry Pi met scherm als keuken-pc: het keukenscherm draait schermvullend (kiosk) en de
+Print Helper haalt betaalde bestellingen zelf op en print ze. Geen Windows, geen updates die
+herstarten, start na een stroomstoring vanzelf weer op.
+
+Nodig
+- Raspberry Pi 5 (4 GB) met Raspberry Pi OS Bookworm (64-bit, met bureaublad)
+- Liefst een SSD (NVMe-hat) i.p.v. SD-kaart: betrouwbaarder bij stroomuitval
+- Scherm (touch mag), toetsenbord/muis alleen voor de installatie
+- Bonnenprinter met ESC/POS: netwerk (LAN, poort 9100) aangeraden, USB kan ook
+
+Installeren (één commando, op de Pi in een terminal of via ssh gebruiker@ip-van-de-pi)
+
+  curl -fsSL https://raw.githubusercontent.com/pvdbcomputers/pvdb-print-helper/main/pi/install.sh | bash -s -- \
+    --site https://kaatjejanszundert.nl \
+    --sleutel SLEUTEL \
+    --printer 192.168.1.50 --breedte 48 \
+    --keuken "https://kaatjejanszundert.nl/?kjb_keuken=CODE"
+
+  De sleutel en de keukenlink staan in WordPress → Broodjes → Instellingen → Printen
+  (daar staat dit commando ook al ingevuld). Daarna: sudo reboot.
+
+  Breedte: 48 = TM-T20 / de meeste 80 mm-printers, 42 = TM-T88, 32 = 58 mm.
+  Geef de netwerkprinter een vast IP-adres (in de router of op de printer zelf).
+
+Wat het script doet
+- installeert git, python3, python3-pil (en Chromium voor de kiosk)
+- zet de helper in /opt/pvdb-print-helper (nieuwste release)
+- dienst "pvdb-print-helper" (systemd): start mee en herstart vanzelf als hij stopt
+- schrijft de instellingen in ~/PVDBPrintHelper/instellingen.json
+- met --keuken: automatisch inloggen, scherm niet op zwart, Chromium in kiosk met het keukenscherm
+
+Beheer
+- Instellingen/testbon: http://127.0.0.1:51888 op de Pi, of vanaf je eigen pc via
+    ssh -L 51888:127.0.0.1:51888 gebruiker@ip-van-de-pi    en dan http://127.0.0.1:51888
+- Bijwerken: knop "Bijwerken" op die pagina, of het installatiecommando opnieuw uitvoeren
+- Logboek:   journalctl -u pvdb-print-helper -n 50
+- Herstarten: sudo systemctl restart pvdb-print-helper

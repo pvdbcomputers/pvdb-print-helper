@@ -33,7 +33,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
-VERSIE = '2.16'
+VERSIE = '2.17'
 POORT = 51888
 MAX_BYTES = 8 * 1024 * 1024
 
@@ -58,7 +58,7 @@ def config_pad() -> str:
 
 
 def lees_config() -> dict:
-    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN), 'soorten': {}, 'autostart': True, 'printer': '', 'donker': True, 'breedtes': {}, 'ophalen': ''}
+    cfg = {'token': '', 'herkomsten': list(STANDAARD_HERKOMSTEN), 'soorten': {}, 'autostart': True, 'printer': '', 'donker': True, 'breedtes': {}, 'ophalen': '', 'apparaten': {}}
     pad = config_pad()
     oud = os.path.join(_basismap(), 'TeelixPrintHelper', 'instellingen.json')
     bron = pad if os.path.isfile(pad) else (oud if os.path.isfile(oud) else None)
@@ -77,6 +77,8 @@ def lees_config() -> dict:
                 cfg['breedtes'] = {str(k): int(v) for k, v in data['breedtes'].items() if str(v).isdigit() and int(v) in (32, 42, 48)}
             if 'autostart' in data:
                 cfg['autostart'] = bool(data['autostart'])
+            if isinstance(data.get('apparaten'), dict):
+                cfg['apparaten'] = {str(k)[:60]: str(v)[:60] for k, v in data['apparaten'].items()}
             if isinstance(data.get('soorten'), dict):
                 cfg['soorten'] = {str(k): v for k, v in data['soorten'].items() if v in ('bon', 'gewoon')}
         except (OSError, ValueError):
@@ -86,7 +88,7 @@ def lees_config() -> dict:
 
 def schrijf_config(cfg: dict) -> None:
     with open(config_pad(), 'w', encoding='utf-8') as f:
-        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', []), 'soorten': cfg.get('soorten', {}), 'autostart': bool(cfg.get('autostart', True)), 'printer': cfg.get('printer', ''), 'donker': bool(cfg.get('donker', True)), 'breedtes': cfg.get('breedtes', {}), 'ophalen': cfg.get('ophalen', '')}, f, indent=2)
+        json.dump({'token': cfg.get('token', ''), 'herkomsten': cfg.get('herkomsten', []), 'soorten': cfg.get('soorten', {}), 'autostart': bool(cfg.get('autostart', True)), 'printer': cfg.get('printer', ''), 'donker': bool(cfg.get('donker', True)), 'breedtes': cfg.get('breedtes', {}), 'ophalen': cfg.get('ophalen', ''), 'apparaten': cfg.get('apparaten', {})}, f, indent=2)
 
 
 def printerlijst() -> dict:
@@ -96,17 +98,26 @@ def printerlijst() -> dict:
             return windows_printerlijst()
         except Exception as e:
             return {'printers': [], 'standaard': None, 'fout': f'Printers ophalen mislukt: {e}'}
-    return {'printers': [], 'standaard': None, 'fout': 'Dit besturingssysteem wordt nog niet ondersteund (alleen Windows).'}
+    if sys.platform.startswith('linux'):
+        import printers_linux
+        return printers_linux.printerlijst(lees_config())
+    return {'printers': [], 'standaard': None, 'fout': 'Dit besturingssysteem wordt nog niet ondersteund (Windows of Linux/Raspberry Pi).'}
 
 
 def stuur_naar_bonprinter(printernaam: str, data: bytes) -> None:
     """Los gezet zodat de tests dit kunnen vervangen; op Windows gaat het via win32print RAW."""
+    if sys.platform.startswith('linux'):
+        import printers_linux
+        printers_linux.print_raw(printers_linux.adres_van(lees_config(), printernaam), data)
+        return
     from raw_print_win import print_raw
     print_raw(printernaam, data)
 
 
 def stuur_naar_gewone_printer(printernaam: str, printregels: list, breedte: int) -> None:
     """Gewone printer (inkjet/laser): bon als tekst via de Windows-driver."""
+    if sys.platform != 'win32':
+        raise RuntimeError('Op de Raspberry Pi kan alleen een bonnenprinter (ESC/POS). Kies bij Soort printer "Bonnenprinter".')
     from gdi_print_win import print_gdi
     print_gdi(printernaam, printregels, breedte)
 
@@ -284,6 +295,32 @@ class Handler(BaseHTTPRequestHandler):
             self._pagina(melding=f'Bestellingen worden nu automatisch opgehaald van {site}.' if site else 'Automatisch ophalen staat uit.')
             return
 
+        if pad == '/apparaat':
+            # Raspberry Pi / Linux: netwerk- of USB-bonnenprinter toevoegen of verwijderen.
+            if not self._lokaal_formulier():
+                self._json(403, {'fout': 'Instellen kan alleen op deze computer zelf.'}, False)
+                return
+            velden = parse_qs(ruw.decode('utf-8'))
+            cfg = lees_config()
+            weg = velden.get('weg', [''])[0]
+            if weg:
+                cfg['apparaten'].pop(weg, None)
+                schrijf_config(cfg)
+                self._pagina(melding=f'{weg} verwijderd.')
+                return
+            import printers_linux
+            naam = velden.get('naam', [''])[0].strip()[:60] or 'Bonnenprinter'
+            adres = velden.get('adres', [''])[0].strip()
+            if not printers_linux.geldig_adres(adres):
+                self._pagina(melding='Vul een IP-adres in (bijv. 192.168.1.50) of /dev/usb/lp0.', fout=True)
+                return
+            cfg['apparaten'][naam] = adres
+            if not cfg.get('printer'):
+                cfg['printer'] = naam
+            schrijf_config(cfg)
+            self._pagina(melding=f'{naam} ({adres}) toegevoegd. Kies hem hieronder en print een testbon.')
+            return
+
         if pad == '/autostart':
             if not self._lokaal_formulier():
                 self._json(403, {'fout': 'Instellen kan alleen op deze computer zelf.'}, False)
@@ -392,8 +429,8 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, TypeError) as e:
                 self._json(400, {'fout': f'Ongeldige bon: {e}'}, origin_ok)
                 return
-            if sys.platform != 'win32' and not getattr(self.server, 'test_modus', False):
-                self._json(501, {'fout': 'Rechtstreeks afdrukken kan alleen op Windows.'}, origin_ok)
+            if sys.platform != 'win32' and not sys.platform.startswith('linux') and not getattr(self.server, 'test_modus', False):
+                self._json(501, {'fout': 'Rechtstreeks afdrukken kan alleen op Windows of Linux/Raspberry Pi.'}, origin_ok)
                 return
             try:
                 soort = druk_bon(printernaam, regels, breedte,
@@ -454,7 +491,7 @@ class Handler(BaseHTTPRequestHandler):
         elif update:
             update_tekst = 'Je hebt de nieuwste versie.'
         else:
-            update_tekst = 'Updates werken alleen in de .exe op Windows.'
+            update_tekst = 'Updates werken in de .exe op Windows en in de Pi-installatie.'
         try:
             import ophalen as _oph
             st = _oph.STATUS
@@ -468,6 +505,18 @@ class Handler(BaseHTTPRequestHandler):
                 ophaal_tekst = 'Bezig met verbinden…'
         except Exception:
             ophaal_tekst = ''
+        pi_blok = ''
+        if sys.platform.startswith('linux'):
+            rijen = ''.join(
+                f'<li>{e(n)} – <code>{e(a)}</code> <form method="post" action="/apparaat" style="display:inline"><input type="hidden" name="weg" value="{e(n)}"><button type="submit" style="margin:0;padding:.1rem .5rem">verwijderen</button></form></li>'
+                for n, a in cfg.get('apparaten', {}).items())
+            pi_blok = f"""<fieldset><legend>Printers op deze Pi</legend>
+<p>Netwerkprinter: vul het IP-adres in (poort 9100). Een USB-bonnenprinter wordt vanzelf gevonden.</p>
+<ul>{rijen or '<li>Nog geen netwerkprinter toegevoegd.</li>'}</ul>
+<form method="post" action="/apparaat"><label>Naam</label><input type="text" name="naam" placeholder="Bonnenprinter keuken">
+<label style="display:block;margin-top:.5rem">IP-adres of USB-apparaat</label><input type="text" name="adres" placeholder="192.168.1.50 of /dev/usb/lp0">
+<button type="submit">Toevoegen</button></form>
+<p><small>Start automatisch mee met de Pi (systemd).</small></p></fieldset>"""
         _gekozen = cfg.get('printer') or printers.get('standaard') or ''
         huidige_breedte = breedte_voor(_gekozen)
         soorten_tekst = ', '.join(f'{k} = {namen[v]}' for k, v in cfg['soorten'].items())
@@ -497,7 +546,7 @@ fieldset{{border:1px solid #ddd;border-radius:8px;margin:1rem 0;padding:.5rem 1r
 <p>Deze versie: <strong>{VERSIE}</strong>. {e(update_tekst)}</p>
 {'<button type="submit">Bijwerken naar ' + e(update.get('versie', '')) + '</button>' if update.get('nieuwer') else ''}
 </fieldset></form>
-<form method="post" action="/autostart"><fieldset><legend>Opstarten</legend>
+{pi_blok}<form method="post" action="/autostart"{' hidden' if sys.platform != 'win32' else ''}><fieldset><legend>Opstarten</legend>
 <label style="font-weight:normal"><input type="checkbox" name="aan" value="1" style="width:auto" {'checked' if cfg.get('autostart', True) else ''}> Automatisch starten met Windows</label>
 <p><small>{'Staat aan.' if autostart_aan else ('Staat uit.' if autostart_mogelijk else 'Alleen in de .exe op Windows.')}</small></p>
 <button type="submit">Opslaan</button></fieldset></form>

@@ -62,6 +62,7 @@ server = ph.ThreadingHTTPServer(('127.0.0.1', 0), ph.Handler)
 server.test_modus = True
 threading.Thread(target=server.serve_forever, daemon=True).start()
 import updater, time as _t
+updater.is_pi_installatie = lambda: False  # tests draaien in een git-checkout; nooit echt bijwerken
 updater._cache.update(tijd=_t.time(), data={'tag_name': 'v9.0', 'assets': [
     {'name': 'PVDB-Print-Helper.exe', 'browser_download_url': 'https://github.com/pvdbcomputers/pvdb-print-helper/releases/download/v9.0/PVDB-Print-Helper.exe'},
     {'name': 'PVDB-Print-Helper.exe.sha256', 'browser_download_url': 'https://github.com/pvdbcomputers/pvdb-print-helper/releases/download/v9.0/PVDB-Print-Helper.exe.sha256'}]})
@@ -78,7 +79,7 @@ def req(pad, methode='GET', body=None, headers=None):
 
 
 st, h, b = req('/status', headers={'Origin': 'https://kaatjejanszundert.nl'})
-ok(st == 200 and json.loads(b)['versie'] == '2.16' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
+ok(st == 200 and json.loads(b)['versie'] == '2.17' and h.get('Access-Control-Allow-Origin') == 'https://kaatjejanszundert.nl', 'status + CORS for allowed site')
 st, h, b = req('/status', headers={'Origin': 'https://evil.example'})
 ok('Access-Control-Allow-Origin' not in h, 'no CORS for unknown site')
 st, h, b = req('/printers', methode='OPTIONS', headers={'Origin': 'https://kaatjejanszundert.nl', 'Access-Control-Request-Private-Network': 'true'})
@@ -102,7 +103,7 @@ ok(st == 400, 'print-bon refuses empty receipt')
 st, h, b = req('/instellen', 'POST', b'token=gekaapt', {'Origin': 'https://evil.example', 'Content-Type': 'application/x-www-form-urlencoded'})
 ok(st == 403 and ph.lees_config()['token'] == 'geheim123', 'remote site cannot change token (CSRF)')
 st, h, b = req('/instellen', 'POST', b'token=&herkomsten=https%3A%2F%2Fkaatjejanszundert.nl%0Ahttp%3A%2F%2Fonveilig.nl', {'Content-Type': 'application/x-www-form-urlencoded'})
-ok(st == 200 and ph.lees_config() == {'token': 'geheim123', 'herkomsten': ['https://kaatjejanszundert.nl'], 'soorten': {}, 'autostart': True, 'printer': '', 'donker': True, 'breedtes': {}, 'ophalen': ''}, 'local form saves sites (https only), empty token keeps old')
+ok(st == 200 and ph.lees_config() == {'token': 'geheim123', 'herkomsten': ['https://kaatjejanszundert.nl'], 'soorten': {}, 'autostart': True, 'printer': '', 'donker': True, 'breedtes': {}, 'ophalen': '', 'apparaten': {}}, 'local form saves sites (https only), empty token keeps old')
 st, h, b = req('/testbon', 'POST', b'printer=EPSON+TM-T20III+Receipt', {'Content-Type': 'application/x-www-form-urlencoded'})
 ok(st == 200 and b'Testbon gestuurd' in b and b'PVDB Print Helper' in gestuurd[-1][1], 'test receipt from local page')
 st, h, b = req('/')
@@ -208,6 +209,28 @@ st, h, b = req('/ophalen', 'POST', b'site=https%3A%2F%2Fevil.example', {'Origin'
 ok(st == 403, 'other website cannot set pull site')
 
 ok(ph.breedte_voor('EPSON TM-T88IV Receipt') == 42 and ph.breedte_voor('EPSON TM-T20III Receipt') == 48, 'breedte herkend aan printernaam')
+
+# Pi-editie: netwerk-bonnenprinter (poort 9100) en adrescontrole
+import socket as _sock, threading as _thr, printers_linux as _pl
+ok(_pl.geldig_adres('192.168.1.50') and _pl.geldig_adres('10.0.0.5:9100') and _pl.geldig_adres('/dev/usb/lp0') and not _pl.geldig_adres('evil.com') and not _pl.geldig_adres('1.2.3.4:99999'), 'Pi: adrescontrole')
+_ls = _sock.socket(); _ls.bind(('127.0.0.1', 0)); _ls.listen(1); _ontv = []
+def _accept():
+    c, _ = _ls.accept(); buf = b''
+    while True:
+        d = c.recv(65536)
+        if not d: break
+        buf += d
+    _ontv.append(buf); c.close()
+_t = _thr.Thread(target=_accept); _t.start()
+_poort = _ls.getsockname()[1]
+_cfg = {'apparaten': {'Keuken': f'127.0.0.1:{_poort}'}}
+_pl.print_raw(_pl.adres_van(_cfg, 'Keuken'), b'\x1b@hallo')
+_t.join(5); _ls.close()
+ok(_ontv and _ontv[0] == b'\x1b@hallo', 'Pi: bon via netwerk (poort 9100) verstuurd')
+try:
+    _pl.adres_van(_cfg, 'Onbekend'); ok(False, 'Pi: onbekende printer geweigerd')
+except RuntimeError:
+    ok(True, 'Pi: onbekende printer geweigerd')
 
 server.shutdown()
 print('\n' + ('ALLES GOED' if not fouten else f'{fouten} MISLUKT'))

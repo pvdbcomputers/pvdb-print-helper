@@ -2,7 +2,8 @@
 updater.py
 Kijkt op GitHub (openbare releases) of er een nieuwere versie is, downloadt die, controleert de
 SHA-256 en vervangt de draaiende .exe via een klein hulpscript dat wacht tot de oude gestopt is.
-Alleen voor de gebouwde .exe op Windows.
+Windows: de gebouwde .exe. Raspberry Pi/Linux: de installatie is een git-checkout; bijwerken = die release
+uitchecken, waarna systemd de helper opnieuw start.
 """
 from __future__ import annotations
 
@@ -32,8 +33,15 @@ def versie_tuple(v: str) -> tuple:
     return tuple(delen)
 
 
+MAP = os.path.dirname(os.path.abspath(__file__))
+
+
+def is_pi_installatie() -> bool:
+    return sys.platform.startswith('linux') and os.path.isdir(os.path.join(MAP, '.git'))
+
+
 def mogelijk() -> bool:
-    return sys.platform == 'win32' and bool(getattr(sys, 'frozen', False))
+    return (sys.platform == 'win32' and bool(getattr(sys, 'frozen', False))) or is_pi_installatie()
 
 
 def _get(url: str, timeout: int = 10) -> bytes:
@@ -56,13 +64,22 @@ def laatste(huidig: str, ophalen=_get) -> dict:
     assets = {a.get('name'): a.get('browser_download_url') for a in data.get('assets', []) if isinstance(a, dict)}
     exe, sha = assets.get(EXE_NAAM), assets.get(EXE_NAAM + '.sha256')
     return {
-        'nieuwer': bool(versie and exe and sha and versie_tuple(versie) > versie_tuple(huidig)),
+        'nieuwer': bool(versie and (is_pi_installatie() or (exe and sha)) and versie_tuple(versie) > versie_tuple(huidig)),
         'versie': versie, 'exe': exe, 'sha': sha,
     }
 
 
 def bijwerken(info: dict, ophalen=_get) -> str:
     """Downloadt, controleert en zet de vervanging klaar. Geeft het pad van het hulpscript terug."""
+    if is_pi_installatie():
+        tag = 'v' + str(info.get('versie', '')).lstrip('vV')
+        if not all(c.isalnum() or c in '.v' for c in tag):
+            raise RuntimeError('Onverwachte versie.')
+        for cmd in (['git', '-C', MAP, 'fetch', '--tags', '--force', 'origin'], ['git', '-C', MAP, 'checkout', '-f', tag]):
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+            if r.returncode != 0:
+                raise RuntimeError((r.stderr or r.stdout).strip()[-300:] or 'git mislukt')
+        return tag   # de aanroeper stopt het proces; systemd start de nieuwe versie
     for k in ('exe', 'sha'):
         if not str(info.get(k, '')).startswith('https://github.com/' + REPO + '/releases/download/'):
             raise RuntimeError('Onverwacht downloadadres.')
